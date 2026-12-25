@@ -278,7 +278,8 @@
     if (!cmd) return null;
     let arg = m[2].trim();
     if (cmd.startsWith('skin:')) { arg = cmd.slice(5); cmd = 'skin'; }
-    const at = arg.match(/^@?([A-Za-z0-9_]{2,25})\b/);
+    // 有 @ 的名字可以是中文、點、連字號（YouTube 帳號）；沒有 @ 只認 Twitch 帳號的字
+    const at = arg.match(/^@([\p{L}\p{N}_.\-·]{2,40})/u) || arg.match(/^([A-Za-z0-9_]{2,25})\b/);
     let target = (cmd === 'follow' || cmd === 'hug' || cmd === 'feed') && at ? at[1].toLowerCase() : null;
     if (cmd === 'feed' && EVERYONE.includes(arg.toLowerCase())) target = '*';
     return { cmd, arg, target };
@@ -379,6 +380,89 @@
     }
     if (id === 'raid') return { kind: 'raid', login: (t['msg-param-login'] || who.login).toLowerCase(), display: t['msg-param-displayName'] || who.display, viewers: +t['msg-param-viewerCount'] || 0 };
     return null;
+  }
+
+  // ───────── YouTube ─────────
+  // 帳號前面加 yt:，不會跟同名的 Twitch 觀眾混在一起（Twitch 帳號沒有冒號）
+  const isYouTube = (login) => String(login || '').startsWith('yt:');
+
+  // 使用者貼的頻道或直播網址 → '@帳號'、'UC…'（頻道 ID）、'v:影片ID'；看不懂回傳空字串
+  function parseYouTube(text) {
+    let t = String(text || '').trim();
+    try { t = decodeURIComponent(t); } catch { /* 有落單的 %：照原樣 */ }
+    if (!t) return '';
+    const video = t.match(/^v:([\w-]{11})$/) || t.match(/youtu\.be\/([\w-]{11})(?![\w-])/) || t.match(/youtube\.com\/(?:live|video|embed|shorts)\/([\w-]{11})(?![\w-])/) || t.match(/youtube\.com\/(?:watch|live_chat)\?(?:.*&)?v=([\w-]{11})(?![\w-])/);
+    if (video) return 'v:' + video[1];
+    const id = t.match(/^(?:.*youtube\.com\/channel\/)?(UC[\w-]{22})(?![\w-])/);
+    if (id) return id[1];
+    const handle = t.match(/^(?:.*youtube\.com\/)?@([\p{L}\p{M}\p{N}_.\-·]{3,30})(?:[/?#]|$)/u) || t.match(/^([\p{L}\p{M}\p{N}_.\-·]{3,30})$/u);
+    return handle ? '@' + handle[1] : '';
+  }
+
+  const YT_PFP = /^https:\/\/yt\d\.(ggpht|googleusercontent)\.com\//; // 只接受 YouTube 自己的大頭貼網址
+
+  // liveChatMessages 的一筆 → 跟 Twitch 一樣的訊息格式；不用處理的種類回傳 null
+  function youTubeMessage(item) {
+    const s = (item && item.snippet) || {};
+    const a = (item && item.authorDetails) || {};
+    const id = a.channelId || s.authorChannelId;
+    if (!id) return null;
+    const who = {
+      login: 'yt:' + id.toLowerCase(),
+      display: String(a.displayName || '').replace(/^@/, '') || 'YouTube 觀眾',
+      badges: { broadcaster: !!a.isChatOwner, mod: !!a.isChatModerator, vip: false, sub: !!a.isChatSponsor },
+      pfp: YT_PFP.test(a.profileImageUrl || '') ? a.profileImageUrl : null,
+      tags: {},
+    };
+    switch (s.type) {
+      case 'textMessageEvent':
+        return { ...who, text: (s.textMessageDetails && s.textMessageDetails.messageText) || s.displayMessage || '' };
+      case 'superChatEvent':
+        return { ...who, notice: true, kind: 'super', reason: '送了超級留言', text: (s.superChatDetails && s.superChatDetails.userComment) || '' };
+      case 'superStickerEvent':
+        return { ...who, notice: true, kind: 'super', reason: '送了超級貼圖', text: '' };
+      case 'newSponsorEvent':
+        return { ...who, notice: true, kind: 'sub', reason: '加入會員', text: '' };
+      case 'memberMilestoneChatEvent':
+        return { ...who, notice: true, kind: 'sub', reason: '續訂會員', text: '' };
+      case 'giftMembershipReceivedEvent': // 作者就是收到的人
+        return { ...who, notice: true, kind: 'sub', reason: '收到會員禮物', text: '' };
+      default:
+        return null;
+    }
+  }
+
+  // API 錯誤內容 → 原因代碼（金鑰的問題 Google 放在不同的地方，統一成 badKey、keyBlocked）
+  function youTubeErrorReason(body) {
+    const e = (body && body.error) || {};
+    const detail = ((e.details || []).find((d) => d.reason) || {}).reason || '';
+    if (detail === 'API_KEY_INVALID' || /API key (not valid|expired)/i.test(e.message || '')) return 'badKey';
+    if (/^API_KEY_.*BLOCKED$/.test(detail)) return 'keyBlocked';
+    if (detail === 'SERVICE_DISABLED') return 'accessNotConfigured';
+    if (detail === 'RATE_LIMIT_EXCEEDED' && !(e.errors || []).length) return 'rateLimitExceeded';
+    return ((e.errors || [])[0] || {}).reason || 'unknown';
+  }
+
+  const YT_STATUS = {
+    joined: ['joined', '已連上 YouTube 聊天室'],
+    wait: ['wait', 'YouTube 還沒開播，開播後會自動連上'],
+    ended: ['wait', 'YouTube 直播結束了，下次開播會自動連上'],
+    endedVideo: ['wait', '這場 YouTube 直播結束了，下一場要在設定頁換網址'],
+    network: ['wait', 'YouTube 連線中斷，重新連線中…'],
+    quotaExceeded: ['wait', '今天的 YouTube 讀取額度用完了，台灣時間下午 3～4 點恢復'],
+    dailyLimitExceeded: ['wait', '今天的 YouTube 讀取額度用完了，台灣時間下午 3～4 點恢復'],
+    rateLimitExceeded: ['wait', 'YouTube 讀取太頻繁，等一下會自動再試'],
+    noKey: ['error', 'YouTube 還缺金鑰：回設定頁填好後，重新複製網址貼到 OBS'],
+    badKey: ['error', 'YouTube 金鑰不對，請回設定頁重新貼一次'],
+    keyBlocked: ['error', '這把 YouTube 金鑰的使用限制擋住了水族箱，請檢查金鑰允許的網站'],
+    accessNotConfigured: ['error', '這把金鑰的專案還沒啟用 YouTube Data API v3'],
+    channelNotFound: ['error', '找不到這個 YouTube 頻道，請檢查帳號'],
+    videoNotFound: ['error', '找不到這部 YouTube 影片，請檢查網址'],
+    liveChatDisabled: ['error', '這場 YouTube 直播沒有開聊天室'],
+  };
+  function youTubeStatus(reason) {
+    const [kind, text] = YT_STATUS[reason] || ['error', `YouTube 聊天室連不上（${reason}）`];
+    return { kind, text };
   }
 
   // 上下（左右）留白加起來太多時等比例縮小，水族箱至少留畫面的 15%
@@ -497,12 +581,16 @@
     for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ msg.sig.charCodeAt(i);
     return diff === 0;
   }
-  // 即時同步不送的參數：暗號、試算表（公開的中繼伺服器上別人可能看得到內容）
-  const PRIVATE_PARAMS = ['room', 'key', 'store', 'skey', 'demo', 'edit'];
+  // 即時同步不送的參數：暗號、試算表、YouTube 金鑰（公開的中繼伺服器上別人可能看得到內容）
+  const PRIVATE_PARAMS = ['room', 'key', 'store', 'skey', 'ytkey', 'demo', 'edit'];
 
   // OBS 網址參數 → 設定
   const DEFAULTS = {
     channel: '',
+    yt: '', // YouTube 頻道（@帳號、UC…）或直播影片（v:影片ID）
+    ytkey: '', // YouTube Data API v3 金鑰
+    ytsec: 10, // 每幾秒讀一次 YouTube 聊天室（每次用 5 點額度，一天 10,000 點）
+    supers: true, // 超級留言、超級貼圖就解鎖稀有魚種
     auto: true, // 在聊天室講話就自動變成魚（不用打 !魚）
     say: true, // 魚頭上顯示聊天內容
     bg: 'tank', // tank：完整水族箱背景 / none：透明，只畫魚和泡泡
@@ -537,6 +625,10 @@
     };
     const o = {
       channel: (p.get('channel') || '').trim().replace(/^#/, '').toLowerCase(),
+      yt: parseYouTube(p.get('yt')),
+      ytkey: (p.get('ytkey') || '').trim(),
+      ytsec: num('ytsec', 5, 60),
+      supers: bool('supers'),
       auto: bool('auto'),
       say: bool('say'),
       bg: p.get('bg') === 'none' || p.get('bg') === '0' ? 'none' : 'tank',
@@ -588,5 +680,5 @@
     return common[hashStr(login) % common.length];
   }
 
-  return { SPECIES, SPECIES_IDS, RARE_IDS, EVENTS, REWARD_ACTIONS, DECOS, parseRewards, stringifyRewards, pickRare, CMD_INFO, buildAliases, splitWords, FONTS, SETTINGS, SETTING, readSetting, writeSetting, fillText, pickLine, signMessage, verifyMessage, PRIVATE_PARAMS, fitArea, parseSkins, firstEmote, emoteUrl, EVERYONE, THEMES, LAYERS, resolveTheme, mixHex, hex6, WEARS, PATTERNS, findWear, findPattern, IMAGE_URL, EXPRESSIONS, SIZES, findExpression, findSize, OFF, OBJECT_IDS, parseObjects, stringifyObjects, decoToObjects, COLORS, COMMANDS, COOLDOWN, DEFAULTS, findSpecies, findColor, parseCommand, cooldownOk, parseIrc, badgesOf, noticeOf, readOptions, defaultSpecies, hashStr };
+  return { SPECIES, SPECIES_IDS, RARE_IDS, EVENTS, REWARD_ACTIONS, DECOS, parseRewards, stringifyRewards, pickRare, CMD_INFO, buildAliases, splitWords, FONTS, SETTINGS, SETTING, readSetting, writeSetting, fillText, pickLine, signMessage, verifyMessage, PRIVATE_PARAMS, fitArea, parseSkins, firstEmote, emoteUrl, EVERYONE, THEMES, LAYERS, resolveTheme, mixHex, hex6, WEARS, PATTERNS, findWear, findPattern, IMAGE_URL, EXPRESSIONS, SIZES, findExpression, findSize, OFF, OBJECT_IDS, parseObjects, stringifyObjects, decoToObjects, COLORS, COMMANDS, COOLDOWN, DEFAULTS, findSpecies, findColor, parseCommand, cooldownOk, parseIrc, badgesOf, noticeOf, isYouTube, parseYouTube, youTubeMessage, youTubeErrorReason, youTubeStatus, readOptions, defaultSpecies, hashStr };
 });

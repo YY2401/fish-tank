@@ -461,14 +461,28 @@
     return f;
   }
 
+  // 贊助訊息裡寫到的魚種
+  const wantedSpecies = (text) => String(text || '').split(/\s+/).map(C.findSpecies).find(Boolean);
+
+  // 觀眾打的名字 → 魚。Twitch 用帳號找，YouTube 用顯示名稱找；同名時先找跟打指令的人同一個平台的
+  function findByName(name, from) {
+    if (!name) return null;
+    const pick = (n) => {
+      const hits = [...fishes.values()].filter((f) => (C.isYouTube(f.login) ? f.display.toLowerCase() : f.login) === n);
+      return hits.find((f) => C.isYouTube(f.login) === C.isYouTube(from.login)) || hits[0];
+    };
+    return pick(name) || pick((name.match(/^[a-z0-9_]{2,25}/) || [''])[0]) || null; // 名字後面黏著別的字
+  }
+
   // ───────── 聊天訊息 → 動作 ─────────
   function handleChat(msg) {
-    if (!msg.login || opt.ignore.includes(msg.login)) return;
+    if (!msg.login || opt.ignore.includes(msg.login) || (C.isYouTube(msg.login) && opt.ignore.includes(msg.display.toLowerCase()))) return;
     const badges = msg.badges || {};
 
-    // 訂閱、送訂閱、揪團
+    // 訂閱、送訂閱、揪團；YouTube 的會員、超級留言
     if (msg.notice) {
-      if (msg.kind === 'sub' && opt.subs) unlockRare(ensureFish(msg), null, '訂閱了');
+      if (msg.kind === 'sub' && opt.subs) unlockRare(ensureFish(msg), null, msg.reason || '訂閱了');
+      if (msg.kind === 'super' && opt.supers) unlockRare(ensureFish(msg), wantedSpecies(msg.text), msg.reason);
       if (msg.kind === 'raid') startEvent('school', msg);
       return;
     }
@@ -486,14 +500,13 @@
     // 小奇點
     if (opt.bits > 0 && +tags.bits >= opt.bits) {
       const f = ensureFish(msg);
-      const want = msg.text.split(/\s+/).map(C.findSpecies).find(Boolean);
-      unlockRare(f, want, `贊助了 ${tags.bits} 小奇點`);
+      unlockRare(f, wantedSpecies(msg.text), `贊助了 ${tags.bits} 小奇點`);
       return;
     }
 
     const cmd = C.parseCommand(msg.text, opt.skins, opt.aliases);
     if (cmd && cmd.cmd === 'tank') {
-      if (badges.broadcaster || badges.mod) tankCommand(cmd.arg);
+      if (badges.broadcaster || badges.mod) tankCommand(cmd.arg, msg.login);
       return;
     }
     if (cmd && cmd.cmd === 'help') {
@@ -575,14 +588,14 @@
           speak(f, '請大家吃！');
           break;
         }
-        const to = cmd.target ? fishes.get(cmd.target) : f;
+        const to = cmd.target ? findByName(cmd.target, f) : f;
         if (!to || to.leaving) { speak(f, `找不到 @${cmd.target} 的魚`); break; }
         dropFood(to.x, 5, to.login);
         if (to !== f) { speak(f, `請 ${to.display} 吃飼料`); hearts(to.x, to.y - bodyLen(to) * 0.4, 2); }
         break;
       }
       case 'avatar':
-        setAvatar(f, cmd.arg, tags);
+        setAvatar(f, cmd.arg, msg);
         break;
       case 'wear': {
         const id = C.findWear(cmd.arg);
@@ -642,7 +655,7 @@
       }
       case 'follow':
       case 'hug': {
-        const other = cmd.target && fishes.get(cmd.target);
+        const other = findByName(cmd.target, f);
         if (!other || other === f) { speak(f, cmd.target ? `找不到 @${cmd.target} 的魚` : `要指定對象：!${cmd.cmd === 'hug' ? '抱' : '跟'} @名字`); break; }
         wake();
         setState(f, cmd.cmd, cmd.cmd === 'hug' ? 12 : 30);
@@ -665,11 +678,14 @@
     if (!/^https:\/\/\S+$/.test(url)) { speak(f, '用法：!我的魚 圖片網址（https:// 開頭），管理員核准後才會出現', 8, 60); return; }
     if (pending.size >= 30 && !pending.has(f.login)) pending.delete(pending.keys().next().value);
     pending.set(f.login, { url, display: f.display });
-    speak(f, '收到！等管理員核准（!tank ok @' + f.login + '）', 8, 60);
+    speak(f, '收到！等管理員核准（!tank ok @' + (C.isYouTube(f.login) ? f.display : f.login) + '）', 8, 60);
   }
-  function reviewMine(login, ok) {
-    const p = pending.get(login);
-    if (!p) return;
+  // 只核准同一個平台的提交：兩邊有同名的人時，才不會放出管理員沒看過的圖
+  function reviewMine(name, ok, by) {
+    const yt = C.isYouTube(by);
+    const hits = [...pending].filter(([l, x]) => C.isYouTube(l) === yt && (yt ? x.display.toLowerCase() : l) === name);
+    if (hits.length !== 1) return;
+    const [login, p] = hits[0];
     pending.delete(login);
     const f = fishes.get(login);
     if (!ok) { if (f) speak(f, '圖片沒有通過，可以換一張再試'); return; }
@@ -691,11 +707,12 @@
     return [...C.SPECIES_IDS.filter((k) => !C.SPECIES[k].rare).map((k) => C.SPECIES[k].name), ...opt.skins.map((k) => k.name)];
   }
 
-  // !頭像 表情符號 → 那個表情放到魚身上；!頭像 大頭貼 → Twitch 大頭貼；!頭像 關 → 拿掉
-  // 不讓觀眾貼任意圖片網址：直播畫面上的圖要經過 Twitch（表情、大頭貼）或實況主（自訂魚種）把關
-  function setAvatar(f, arg, tags) {
+  // !頭像 表情符號 → 那個表情放到魚身上（只有 Twitch）；!頭像 大頭貼 → Twitch／YouTube 大頭貼；!頭像 關 → 拿掉
+  // 不讓觀眾貼任意圖片網址：直播畫面上的圖要經過 Twitch、YouTube（表情、大頭貼）或實況主（自訂魚種）把關
+  function setAvatar(f, arg, msg) {
+    const yt = C.isYouTube(f.login);
     const a = String(arg || '').trim().toLowerCase();
-    const emote = C.firstEmote(tags);
+    const emote = C.firstEmote(msg.tags);
     if (emote) {
       f.avatar = { kind: 'emote', url: C.emoteUrl(emote) };
       poof(f);
@@ -704,13 +721,15 @@
       f.avatar = null;
       saveProfile(f);
     } else if (['大頭貼', '頭貼', 'pfp', '大頭照'].includes(a)) {
-      if (!opt.pfp) { speak(f, '這個頻道沒有開放大頭貼，改用 !頭像 加表情符號', 6, 40); return; }
-      fetchPfp(f.login).then((url) => {
+      if (!opt.pfp) { speak(f, '這個頻道沒有開放大頭貼' + (yt ? '' : '，改用 !頭像 加表情符號'), 6, 40); return; }
+      (yt ? Promise.resolve(msg.pfp) : fetchPfp(f.login)).then((url) => {
         if (!url) { speak(f, '抓不到大頭貼，等一下再試'); return; }
         f.avatar = { kind: 'pfp', url };
         poof(f);
         saveProfile(f);
       });
+    } else if (yt) {
+      speak(f, opt.pfp ? '打 !頭像 大頭貼，把你的大頭貼放到魚身上' : '這個頻道沒有開放大頭貼', 6, 40);
     } else {
       speak(f, '!頭像 加一個表情符號，或 !頭像 大頭貼' + (opt.pfp ? '' : '（本頻道沒開）'), 6, 40);
     }
@@ -728,17 +747,21 @@
 
   function rareHint() {
     const ways = [];
-    if (Object.values(opt.rewards).includes('rare')) ways.push('兌換忠誠點');
-    if (opt.bits > 0) ways.push(`贊助 ${opt.bits} 小奇點`);
-    if (opt.subs) ways.push('訂閱');
+    if (opt.channel || !opt.yt) {
+      if (Object.values(opt.rewards).includes('rare')) ways.push('兌換忠誠點');
+      if (opt.bits > 0) ways.push(`贊助 ${opt.bits} 小奇點`);
+      if (opt.subs) ways.push('訂閱');
+    }
+    if (opt.yt && opt.subs) ways.push('加入會員');
+    if (opt.yt && opt.supers) ways.push('超級留言');
     ways.push('搶寶箱');
     return ways.join('、') + '可以解鎖';
   }
 
-  function tankCommand(arg) {
+  function tankCommand(arg, by) {
     const a = arg.trim().toLowerCase();
-    const review = a.match(/^(ok|核准|通過|yes|no|退回|不通過)\s+@?([a-z0-9_]{2,25})/);
-    if (review) return reviewMine(review[2], ['ok', '核准', '通過', 'yes'].includes(review[1]));
+    const review = a.match(/^(ok|核准|通過|yes|no|退回|不通過)\s+@?(\S{2,40})/);
+    if (review) return reviewMine(review[2], ['ok', '核准', '通過', 'yes'].includes(review[1]), by);
     if (a === 'clear' || a === '清空') for (const f of fishes.values()) f.leaving = true;
     else if (a === 'feed' || a === '餵') for (let i = 0; i < 6; i++) dropFood(rx(0.1, 0.9), 5, null);
     else if (a === 'help' || a === '說明') showHelp();
@@ -2280,6 +2303,7 @@
   if (opt.demo) setupDemo();
   let chatConn = null, chatFor = '';
   function connect() {
+    connectYt();
     if (opt.channel === chatFor) return;
     if (chatConn) chatConn.stop();
     chatConn = null;
@@ -2289,9 +2313,21 @@
         if (s === 'joined') status(`已連上 #${opt.channel} 聊天室`);
         else if (s === 'closed') status('聊天室斷線，重新連線中…', true);
       });
-    } else if (!opt.demo) {
-      status('網址少了 ?channel=你的頻道名稱', true);
+    } else if (!opt.demo && !opt.yt) {
+      status('網址少了頻道：請回設定頁填 Twitch 或 YouTube 頻道', true);
     }
+  }
+  let ytConn = null, ytFor = '';
+  function connectYt() {
+    const want = opt.yt && [opt.yt, opt.ytkey, opt.ytsec].join(' ');
+    if (want === ytFor) return;
+    if (ytConn) ytConn.stop();
+    ytConn = null;
+    ytFor = want;
+    if (!opt.yt) return;
+    if (!opt.ytkey) { status(C.youTubeStatus('noKey').text, true); return; }
+    // 等開播、額度用完只提示一下，不要一直蓋在直播畫面上
+    ytConn = connectYouTube({ source: opt.yt, key: opt.ytkey, every: opt.ytsec }, handleChat, (kind, text) => status(text, kind === 'error'));
   }
   connect();
 

@@ -159,3 +159,57 @@ test('即時同步的簽章：對的暗號才收，內容被改或太舊都拒�
   assert.ok(!(await C.verifyMessage('k1', m, m.ts + 10 * 60 * 1000)));
   assert.ok(C.PRIVATE_PARAMS.includes('key') && C.PRIVATE_PARAMS.includes('skey'), '暗號不能經過中繼伺服器');
 });
+
+// ───────── YouTube ─────────
+test('YouTube：各種頻道、直播網址都看得懂，看不懂的回傳空字串', () => {
+  const id = 'UC' + 'a'.repeat(22);
+  const cases = {
+    '@yy2401': '@yy2401', yy2401: '@yy2401', 'https://www.youtube.com/@yy2401': '@yy2401', 'youtube.com/@yy2401/live': '@yy2401', 'https://www.youtube.com/@yy2401?si=abc': '@yy2401',
+    'https://www.youtube.com/@%E9%AD%9A%E9%AD%9A%E9%A0%BB%E9%81%93': '@魚魚頻道',
+    [id]: id, [`https://www.youtube.com/channel/${id}/featured`]: id,
+    'https://youtu.be/dQw4w9WgXcQ?si=x': 'v:dQw4w9WgXcQ', 'https://www.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=1': 'v:dQw4w9WgXcQ',
+    'https://www.youtube.com/live/dQw4w9WgXcQ?feature=share': 'v:dQw4w9WgXcQ', 'https://studio.youtube.com/video/dQw4w9WgXcQ/livestreaming': 'v:dQw4w9WgXcQ',
+    '': '', 'https://www.youtube.com/': '', 'https://www.twitch.tv/yy2401': '', '100%': '',
+  };
+  for (const [input, want] of Object.entries(cases)) {
+    assert.equal(C.parseYouTube(input), want, input);
+    assert.equal(C.parseYouTube(want), want, '放進網址再讀出來要一樣：' + want);
+  }
+});
+
+test('YouTube：訊息換成跟 Twitch 一樣的格式', () => {
+  const item = (type, more = {}, author = {}) => ({ id: 'm', snippet: { type, ...more }, authorDetails: { channelId: 'UCabcD', displayName: '@小明.tv', profileImageUrl: 'https://yt3.ggpht.com/a=s88', ...author } });
+  const m = C.youTubeMessage(item('textMessageEvent', { textMessageDetails: { messageText: '!鯊魚' } }, { isChatModerator: true }));
+  assert.equal(m.login, 'yt:ucabcd');
+  assert.equal(m.display, '小明.tv');
+  assert.equal(m.text, '!鯊魚');
+  assert.equal(m.badges.mod, true);
+  assert.equal(m.badges.broadcaster, false);
+  assert.equal(m.pfp, 'https://yt3.ggpht.com/a=s88');
+  assert.equal(C.youTubeMessage(item('textMessageEvent', {}, { profileImageUrl: 'https://evil.example/yt3.ggpht.com/x' })).pfp, null, '只收 YouTube 的圖');
+  const sc = C.youTubeMessage(item('superChatEvent', { superChatDetails: { userComment: '錦鯉' } }));
+  assert.deepEqual([sc.notice, sc.kind, sc.text], [true, 'super', '錦鯉']);
+  for (const t of ['newSponsorEvent', 'memberMilestoneChatEvent', 'giftMembershipReceivedEvent']) assert.equal(C.youTubeMessage(item(t)).kind, 'sub', t);
+  for (const t of ['membershipGiftingEvent', 'tombstone', 'pollEvent']) assert.equal(C.youTubeMessage(item(t)), null, t);
+  assert.equal(C.youTubeMessage({ snippet: { type: 'textMessageEvent' } }), null);
+});
+
+test('YouTube：錯誤換成看得懂的說明', () => {
+  const real = { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', errors: [{ reason: 'badRequest' }], details: [{ reason: 'API_KEY_INVALID' }] } };
+  assert.equal(C.youTubeErrorReason(real), 'badKey');
+  assert.equal(C.youTubeErrorReason({ error: { errors: [{ reason: 'forbidden' }], details: [{ reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }] } }), 'keyBlocked');
+  assert.equal(C.youTubeErrorReason({ error: { errors: [{ reason: 'quotaExceeded' }] } }), 'quotaExceeded');
+  assert.equal(C.youTubeErrorReason(null), 'unknown');
+  assert.match(C.youTubeStatus('quotaExceeded').text, /額度/);
+  assert.match(C.youTubeStatus('奇怪的錯誤').text, /奇怪的錯誤/);
+});
+
+test('YouTube：金鑰不經過即時同步；!抱 @中文名字 認得出來', () => {
+  assert.ok(C.PRIVATE_PARAMS.includes('ytkey'));
+  const o = C.readOptions('?yt=@yy2401&ytkey=K&ytsec=1&supers=0');
+  assert.deepEqual([o.yt, o.ytkey, o.ytsec, o.supers], ['@yy2401', 'K', 5, false]);
+  assert.equal(C.parseCommand('!抱 @小明.tv').target, '小明.tv');
+  assert.equal(C.parseCommand('!抱 @Bob').target, 'bob');
+  assert.equal(C.parseCommand('!抱 bob').target, 'bob');
+  assert.equal(C.parseCommand('!餵 @小明 吃飯').target, '小明');
+});

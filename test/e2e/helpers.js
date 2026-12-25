@@ -57,14 +57,16 @@ const FAKE_TWITCH = `(() => {
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP438DwHwAGgAJ/EEwb4QAAAABJRU5ErkJggg==', 'base64');
 
 // opts.twitch：換成假聊天室；opts.sheet(body) → 回應 JSON：攔截送到 Google Apps Script 的請求
+// opts.youtube(路徑, 參數) → { status, body }：假的 YouTube API；等待時間縮成 1/100，不用真的等
 // opts.routes：{ 網址開頭: { body, contentType } }，其他外部網址（圖片、decapi）用假的回應
-async function newPage(browser, { width = 1280, height = 720, twitch = false, sheet = null, routes = {} } = {}) {
+async function newPage(browser, { width = 1280, height = 720, twitch = false, sheet = null, youtube = null, routes = {} } = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width, height });
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('dialog', (d) => { page.errors.push(`native dialog: ${d.message()}`); d.dismiss(); });
   if (twitch) await page.evaluateOnNewDocument(FAKE_TWITCH);
+  if (youtube) await page.evaluateOnNewDocument(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms >= 5000 ? ms / 100 : ms, ...a); });
   await page.setRequestInterception(true);
   page.on('request', (req) => {
     const u = req.url();
@@ -73,6 +75,13 @@ async function newPage(browser, { width = 1280, height = 720, twitch = false, sh
       if (!sheet) return req.abort();
       const out = sheet(JSON.parse(req.postData() || '{}'));
       return req.respond({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(out) });
+    }
+    const YT = 'https://youtube.googleapis.com/youtube/v3/';
+    if (u.startsWith(YT)) {
+      if (!youtube) { page.errors.push('不該連 YouTube：' + u); return req.abort(); }
+      const url = new URL(u);
+      const out = youtube(url.pathname.replace('/youtube/v3/', ''), Object.fromEntries(url.searchParams));
+      return req.respond({ status: out.status || 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(out.body || out) });
     }
     const hit = Object.keys(routes).find((prefix) => u.startsWith(prefix));
     if (hit) {
