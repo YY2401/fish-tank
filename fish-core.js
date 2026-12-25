@@ -36,6 +36,143 @@
     彩虹: 'rainbow', rainbow: 'rainbow',
   };
 
+  // 「#hex」→ 合法的六碼色，不合法回傳 null
+  const hex6 = (v) => (/^#?[0-9a-f]{6}$/i.test(String(v || '').trim()) ? '#' + String(v).trim().replace('#', '').toLowerCase() : null);
+
+  // ───────── 魚的零件：每個部位有哪些零件可以選（怎麼畫在 fish-parts.js） ─────────
+  // max：最多選幾個；words：觀眾直接打 !尾巴 鯊魚 的叫法（花紋、配件已經有自己的指令）
+  const PART_SLOTS = {
+    body: { name: '身體', max: 1, words: ['身體', '身形', 'body'] },
+    tail: { name: '尾巴', max: 1, words: ['尾巴', '尾鰭', 'tail'] },
+    top: { name: '背鰭', max: 1, words: ['背鰭', 'topfin'] },
+    side: { name: '胸鰭', max: 1, words: ['胸鰭', '側鰭', 'sidefin'] },
+    eye: { name: '眼睛', max: 1, words: ['眼型', 'eyes'] },
+    feature: { name: '特徵', max: 3, words: ['特徵', 'feature'] },
+    mark: { name: '花紋', max: 3 },
+    wear: { name: '配件', max: 3 },
+  };
+  // 零件 ID 跟魚種同名的，觀眾打魚種名稱也找得到；rare：要先解鎖那個稀有魚種才能用
+  const PARTS = {
+    body: {
+      goldfish: { name: '橢圓' }, clown: { name: '描邊' }, puffer: { name: '圓球' }, angel: { name: '菱形' }, shark: { name: '流線' }, jelly: { name: '傘形' },
+      drop: { name: '水滴' }, box: { name: '方塊' }, eel: { name: '長條' },
+      whale: { name: '鯨身', rare: 'whale' }, narwhal: { name: '細鯨身', rare: 'narwhal' }, koi: { name: '長橢圓', rare: 'koi' },
+    },
+    tail: {
+      goldfish: { name: '大尾' }, clown: { name: '圓尾' }, puffer: { name: '小尾' }, angel: { name: '三角尾' }, shark: { name: '月牙尾' }, jelly: { name: '觸手' },
+      fork: { name: '燕尾' }, betta: { name: '裙尾' }, heart: { name: '愛心尾' },
+      whale: { name: '鯨尾', rare: 'whale' }, narwhal: { name: '小鯨尾', rare: 'narwhal' }, koi: { name: '飄尾', rare: 'koi' },
+    },
+    top: {
+      goldfish: { name: '圓背鰭' }, clown: { name: '描邊背鰭' }, angel: { name: '上下長鰭' }, shark: { name: '尖背鰭' },
+      sail: { name: '帆鰭' }, spiky: { name: '刺鰭' }, wave: { name: '波浪鰭' },
+    },
+    side: {
+      goldfish: { name: '小鰭' }, puffer: { name: '短鰭' }, shark: { name: '尖鰭' }, wing: { name: '翅膀' }, fan: { name: '扇鰭' },
+      whale: { name: '槳鰭', rare: 'whale' },
+    },
+    eye: { round: { name: '圓眼' }, dot: { name: '豆豆眼' }, big: { name: '水汪汪' }, lash: { name: '長睫毛' }, sharp: { name: '銳利' }, twin: { name: '雙眼' } },
+    feature: {
+      smile: { name: '微笑' }, grin: { name: '抿嘴' }, pout: { name: '嘟嘴' }, frown: { name: '撇嘴' }, teeth: { name: '尖牙' }, brow: { name: '怒眉' }, blush: { name: '腮紅' }, lure: { name: '燈籠' }, devil: { name: '小惡魔角' },
+      whisker: { name: '鬍鬚', rare: 'koi' }, horn: { name: '獨角', rare: 'narwhal' },
+    },
+    mark: {
+      stripes: { name: '條紋' }, spots: { name: '斑點' }, stars: { name: '星星' }, hearts: { name: '愛心' }, scales: { name: '鱗片' }, fade: { name: '漸層' },
+      clown: { name: '白環' }, angel: { name: '直紋' }, shark: { name: '白肚' }, puffer: { name: '白肚斑點' }, whale: { name: '鯨肚' }, narwhal: { name: '背斑' }, koi: { name: '錦鯉斑' },
+    },
+    wear: { hat: { name: '帽子' }, crown: { name: '皇冠' }, glasses: { name: '眼鏡' }, bow: { name: '蝴蝶結' }, pirate: { name: '海盜帽' }, flower: { name: '花' }, headphones: { name: '耳機' }, halo: { name: '光環' } },
+  };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const clampNum = (v, lo, hi, d) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const partColor = (v) => (v === 'rainbow' ? v : hex6(v) || '');
+  // 零件清單 ↔ 文字：tail.shark~大小~左右~上下~角度~顏色（位置是身長的倍數；跟預設一樣的尾端省略），逗號分開
+  const newPart = (slot, id) => ({ slot, id, s: 1, x: 0, y: 0, r: 0, c: '' });
+  function parseParts(str) {
+    const out = [];
+    for (const raw of String(str || '').split(',')) {
+      const [key, s, x, y, r, c] = raw.split('~');
+      const [slot, id] = key.split('.');
+      if (!own(PART_SLOTS, slot) || !own(PARTS[slot], id || '')) continue;
+      if (out.filter((q) => q.slot === slot).length >= PART_SLOTS[slot].max || out.some((q) => q.slot === slot && q.id === id)) continue;
+      out.push({ slot, id, s: clampNum(s, 0.3, 3, 1), x: clampNum(x, -1, 1, 0), y: clampNum(y, -1, 1, 0), r: clampNum(r, -180, 180, 0), c: partColor(c) });
+    }
+    if (!out.some((q) => q.slot === 'body')) out.unshift(newPart('body', 'goldfish')); // 沒有身體就不是魚了
+    return out;
+  }
+  function stringifyParts(list) {
+    const n = (v, d) => String(+(+v).toFixed(d));
+    return (list || []).map((q) => [q.slot + '.' + q.id, n(q.s, 2), n(q.x, 3), n(q.y, 3), n(q.r, 0), (q.c || '').replace('#', '')].join('~').replace(/(~0)*~$/, '').replace(/^([^~]+)~1$/, '$1')).join(',');
+  }
+  // 內建魚種也是用零件組的
+  const recipe = (id, parts, more) => ({ color: SPECIES[id].color, parts: parseParts(parts), ...more });
+  const RECIPES = {
+    goldfish: recipe('goldfish', 'body.goldfish,tail.goldfish,top.goldfish,side.goldfish,eye.round'),
+    clown: recipe('clown', 'body.clown,tail.clown,top.clown,mark.clown,eye.round'),
+    puffer: recipe('puffer', 'body.puffer,tail.puffer,mark.puffer,side.puffer,eye.round,feature.pout'),
+    angel: recipe('angel', 'body.angel,top.angel,tail.angel,mark.angel,eye.round'),
+    shark: recipe('shark', 'body.shark,tail.shark,top.shark,mark.shark,side.shark,feature.frown,eye.dot'),
+    jelly: recipe('jelly', 'body.jelly,tail.jelly,eye.twin'),
+    whale: recipe('whale', 'body.whale,tail.whale,mark.whale,side.whale,eye.round,feature.grin'),
+    narwhal: recipe('narwhal', 'body.narwhal,feature.horn,tail.narwhal,mark.narwhal,eye.round'),
+    // 錦鯉沒換色時白底橘紅斑；換了顏色就把斑點換成那個顏色
+    koi: recipe('koi', 'body.koi,tail.koi,mark.koi,feature.whisker,eye.round', { base: '#f6f2ea' }),
+  };
+  // 把某幾個部位換成別的零件：{ tail: 'shark', feature: '' }（'' = 拿掉）
+  function swapParts(rec, swap) {
+    const parts = rec.parts.filter((q) => !own(swap, q.slot));
+    for (const [slot, id] of Object.entries(swap)) if (id) parts.push(newPart(slot, id));
+    return { ...rec, parts };
+  }
+  // 存下來的換裝（可能來自試算表）→ 只留認得的部位與零件；沒有就 null
+  function cleanSwap(v) {
+    if (!v || typeof v !== 'object') return null;
+    const out = {};
+    for (const [slot, id] of Object.entries(v)) if (own(PART_SLOTS, slot) && PART_SLOTS[slot].words && (own(PARTS[slot], String(id)) || (id === '' && slot !== 'body'))) out[slot] = id;
+    return Object.keys(out).length ? out : null;
+  }
+  function findSlot(word) {
+    const w = String(word || '').trim().toLowerCase();
+    for (const [slot, x] of Object.entries(PART_SLOTS)) if (x.words && (slot === w || x.name === w || x.words.includes(w))) return slot;
+    return null;
+  }
+  function findPart(slot, word) {
+    const w = String(word || '').trim().toLowerCase();
+    if (OFF.includes(w)) return slot === 'body' ? null : '';
+    for (const [id, x] of Object.entries(PARTS[slot])) if (id === w || x.name === w) return id;
+    const sp = findSpecies(w);
+    return sp && own(PARTS[slot], sp) ? sp : null;
+  }
+  // !組裝 的參數 → { reset } | { random } | { slot, id }（id：null = 不認得、'' = 拿掉）| {}（看不懂，要說明用法）
+  function parsePart(arg) {
+    const [a, b] = String(arg || '').trim().split(/\s+/);
+    if (OFF.includes((a || '').toLowerCase()) || a === '還原') return { reset: true };
+    if (['隨機', '亂組', 'random'].includes((a || '').toLowerCase())) return { random: true };
+    const slot = findSlot(a);
+    return slot ? { slot, id: b ? findPart(slot, b) : null } : {};
+  }
+  // 每個部位隨機挑一個；ok(零件資料) 決定能不能用（稀有零件要解鎖）
+  function randomSwap(rng, ok) {
+    const pick = (slot) => { const ids = Object.keys(PARTS[slot]).filter((id) => ok(PARTS[slot][id])); return ids[Math.floor(rng() * ids.length)]; };
+    const out = {};
+    for (const slot of ['body', 'tail', 'eye']) out[slot] = pick(slot);
+    for (const slot of ['top', 'side', 'feature']) out[slot] = rng() < 0.75 ? pick(slot) : '';
+    return out;
+  }
+  // 實況主組裝的魚種：網址參數 fish=名字|底色|大小|速度|零件（可以有好幾個）
+  const MAX_FISHES = 12;
+  function parseFishes(list, skins = []) {
+    const out = [];
+    for (const raw of list || []) {
+      const [n, color, scale, speed, parts] = String(raw).split('|');
+      const name = String(n || '').trim().replace(/^[!！]/, '').slice(0, 12);
+      if (!name || /\s/.test(name) || parts === undefined || out.some((k) => k.name === name) || skins.some((k) => k.name === name)) continue;
+      out.push({ id: 'b:' + name, name, color: hex6(color) || '#ff8a2a', scale: clampNum(scale, 0.4, 3, 1), speed: clampNum(speed, 10, 150, 50), parts: parseParts(parts) });
+      if (out.length >= MAX_FISHES) break;
+    }
+    return out;
+  }
+  const stringifyFish = (k) => [k.name, k.color.replace('#', ''), String(+(+k.scale).toFixed(2)), String(Math.round(k.speed)), stringifyParts(k.parts)].join('|');
+
   // 指令：canonical → 別名（不含驚嘆號，比對時不分大小寫）
   const COMMANDS = {
     join: ['fish', '魚', 'join', '入缸', '加入'],
@@ -59,6 +196,7 @@
     wear: ['wear', '戴', '配件', '穿'],
     pattern: ['pattern', '花紋', '圖案'],
     mine: ['myfish', '我的魚', '我的圖'],
+    part: ['part', '組裝', '零件', 'build'],
     help: ['fishhelp', '魚說明', '水族箱'],
     tank: ['tank'], // 實況主／管理員專用：!tank clear、!tank feed、!tank shark…
   };
@@ -85,6 +223,7 @@
     tag: { name: '名牌', words: ['名牌', 'tag', 'nametag'] },
     face: { name: '表情', words: ['表情', 'face', 'expr', '眼睛'] },
     mine: { name: '提交自己的魚', words: ['我的魚', 'myfish', '我的圖'] },
+    part: { name: '換零件', words: ['組裝', 'part', '零件', 'build'] },
     help: { name: '說明卡', words: ['fishhelp', '魚說明', '水族箱'] },
   };
   // 叫法清單 → { 叫法: 指令 }。words：{ 指令: [叫法…] }（沒給就用預設）；off：關掉的指令
@@ -96,6 +235,8 @@
     }
     // 直接打魚種名稱也能變身，例如 !鯊魚
     if (!off.includes('skin')) for (const [id, sp] of Object.entries(SPECIES)) for (const a of sp.aliases) if (!map[a.toLowerCase()]) map[a.toLowerCase()] = 'skin:' + id;
+    // 直接打部位名稱也能換零件，例如 !尾巴 鯊魚
+    if (!off.includes('part')) for (const [slot, x] of Object.entries(PART_SLOTS)) for (const a of x.words || []) if (!map[a.toLowerCase()]) map[a.toLowerCase()] = 'part:' + slot;
     return map;
   }
   const ALIAS = buildAliases();
@@ -151,7 +292,7 @@
   // 圖片網址：https，或設定頁縮小後直接放進網址的圖（data:image/…;base64）
   const IMAGE_URL = /^(https:\/\/\S+|data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)$/;
 
-  const COOLDOWN = { jump: 4000, dash: 3000, spin: 4000, bubble: 3000, feed: 15000, hug: 8000, skin: 5000, color: 3000, help: 30000, wear: 3000, pattern: 3000, mine: 60000, color2: 3000, wearcolor: 3000, size: 5000, tag: 3000, face: 3000 };
+  const COOLDOWN = { jump: 4000, dash: 3000, spin: 4000, bubble: 3000, feed: 15000, hug: 8000, skin: 5000, color: 3000, help: 30000, wear: 3000, pattern: 3000, mine: 60000, color2: 3000, wearcolor: 3000, size: 5000, tag: 3000, face: 3000, part: 3000 };
 
   // 大事件與忠誠點品項可以觸發的動作
   const EVENTS = { shark: '鯊魚出沒', whirl: '大漩渦', treasure: '寶箱掉落', school: '魚群' };
@@ -171,8 +312,6 @@
   // 可以關掉的畫面元素（裝飾另外勾）
   const LAYERS = { rays: '光線', rocks: '石頭', sand: '沙地', bubbles: '背景氣泡', surface: '水面線' };
 
-  // 「#hex」→ 合法的六碼色，不合法回傳 null
-  const hex6 = (v) => (/^#?[0-9a-f]{6}$/i.test(String(v || '').trim()) ? '#' + String(v).trim().replace('#', '').toLowerCase() : null);
 
   // 兩個顏色中間的顏色（t = 0～1）
   function mixHex(a, b, t) {
@@ -278,6 +417,7 @@
     if (!cmd) return null;
     let arg = m[2].trim();
     if (cmd.startsWith('skin:')) { arg = cmd.slice(5); cmd = 'skin'; }
+    if (cmd.startsWith('part:')) { arg = cmd.slice(5) + ' ' + arg; cmd = 'part'; }
     // 有 @ 的名字可以是中文、點、連字號（YouTube 帳號）；沒有 @ 只認 Twitch 帳號的字
     const at = arg.match(/^@([\p{L}\p{N}_.\-·]{2,40})/u) || arg.match(/^([A-Za-z0-9_]{2,25})\b/);
     let target = (cmd === 'follow' || cmd === 'hug' || cmd === 'feed') && at ? at[1].toLowerCase() : null;
@@ -647,6 +787,7 @@
       store: /^https:\/\/script\.google(usercontent)?\.com\//.test(p.get('store') || '') ? p.get('store') : '',
       skey: p.get('skey') || '',
       skins: parseSkins(p.getAll('skin')),
+      fishes: [], // 組裝的魚種，下面填
       pfp: bool('pfp'),
       theme: resolveTheme(p.get('theme'), p.get('water'), p.get('sand'), { air: p.get('air'), rock: p.get('rock'), weed: p.get('weedc'), ray: p.get('ray'), line: p.get('line') }),
       themeId: THEMES[p.get('theme')] ? p.get('theme') : 'ocean',
@@ -656,6 +797,7 @@
       submit: bool('submit'),
       objimgs: p.getAll('oimg').filter((u) => IMAGE_URL.test(u)).slice(0, 10),
     };
+    o.fishes = parseFishes(p.getAll('fish'), o.skins);
     o.objects = p.has('objs') ? parseObjects(p.get('objs'), o.objimgs.length) : decoToObjects(o.deco);
     o.ui = Object.fromEntries(SETTINGS.map((x) => [x.k, readSetting(x, p.get(x.k))]));
     o.words = {};
@@ -680,5 +822,5 @@
     return common[hashStr(login) % common.length];
   }
 
-  return { SPECIES, SPECIES_IDS, RARE_IDS, EVENTS, REWARD_ACTIONS, DECOS, parseRewards, stringifyRewards, pickRare, CMD_INFO, buildAliases, splitWords, FONTS, SETTINGS, SETTING, readSetting, writeSetting, fillText, pickLine, signMessage, verifyMessage, PRIVATE_PARAMS, fitArea, parseSkins, firstEmote, emoteUrl, EVERYONE, THEMES, LAYERS, resolveTheme, mixHex, hex6, WEARS, PATTERNS, findWear, findPattern, IMAGE_URL, EXPRESSIONS, SIZES, findExpression, findSize, OFF, OBJECT_IDS, parseObjects, stringifyObjects, decoToObjects, COLORS, COMMANDS, COOLDOWN, DEFAULTS, findSpecies, findColor, parseCommand, cooldownOk, parseIrc, badgesOf, noticeOf, isYouTube, parseYouTube, youTubeMessage, youTubeErrorReason, youTubeStatus, readOptions, defaultSpecies, hashStr };
+  return { PART_SLOTS, PARTS, RECIPES, MAX_FISHES, newPart, parseParts, stringifyParts, swapParts, cleanSwap, findSlot, findPart, parsePart, randomSwap, parseFishes, stringifyFish, SPECIES, SPECIES_IDS, RARE_IDS, EVENTS, REWARD_ACTIONS, DECOS, parseRewards, stringifyRewards, pickRare, CMD_INFO, buildAliases, splitWords, FONTS, SETTINGS, SETTING, readSetting, writeSetting, fillText, pickLine, signMessage, verifyMessage, PRIVATE_PARAMS, fitArea, parseSkins, firstEmote, emoteUrl, EVERYONE, THEMES, LAYERS, resolveTheme, mixHex, hex6, WEARS, PATTERNS, findWear, findPattern, IMAGE_URL, EXPRESSIONS, SIZES, findExpression, findSize, OFF, OBJECT_IDS, parseObjects, stringifyObjects, decoToObjects, COLORS, COMMANDS, COOLDOWN, DEFAULTS, findSpecies, findColor, parseCommand, cooldownOk, parseIrc, badgesOf, noticeOf, isYouTube, parseYouTube, youTubeMessage, youTubeErrorReason, youTubeStatus, readOptions, defaultSpecies, hashStr };
 });
