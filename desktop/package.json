@@ -1,0 +1,56 @@
+{
+  "name": "fish-tank-desktop",
+  "productName": "直播水族箱",
+  "version": "0.2.0",
+  "private": true,
+  "description": "直播水族箱（Windows 應用程式）",
+  "author": "YY2401",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "io.github.yy2401.fish-tank",
+    "electronLanguages": [
+      "zh-TW",
+      "en-US"
+    ],
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "main.js",
+      "server.js",
+      "icon.ico",
+      {
+        "from": "..",
+        "to": "web",
+        "filter": [
+          "index.html",
+          "tank.html",
+          "tank.css",
+          "tank.js",
+          "fish-core.js",
+          "chat.js",
+          "youtube.js",
+          "objects.js",
+          "fish-parts.js",
+          "builder.js",
+          "sheet-script.gs"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": "portable"
+    },
+    "portable": {
+      "artifactName": "直播水族箱.exe"
+    }
+  }
+}

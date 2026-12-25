@@ -535,4 +535,80 @@ if (!H.chromePath()) {
     assert.equal(await page.$eval('#help h2', (e) => e.textContent), '新標題');
     assert.deepEqual(page.errors, []);
   });
+
+  test('換零件：!尾巴、!組裝，稀有零件要解鎖，換魚種會整隻換掉，重新整理後還記得', async (t) => {
+    const page = await open(t, '&cd=0');
+    const parts = () => page.evaluate(() => FishTank.fishes.get('amy').parts);
+    await chat(page, 'amy', '!金魚');
+    await chat(page, 'amy', '!尾巴 鯊魚');
+    await chat(page, 'amy', '!背鰭 帆鰭');
+    assert.deepEqual(await parts(), { tail: 'shark', top: 'sail' });
+    await chat(page, 'amy', '!尾巴');
+    assert.match((await fish(page, 'amy')).say, /燕尾/);
+    await chat(page, 'amy', '!尾巴 鯨魚');
+    assert.match((await fish(page, 'amy')).say, /鯨魚/);
+    assert.equal((await parts()).tail, 'shark', '沒解鎖不能用');
+    await chat(page, 'amy', '!身體 河豚');
+    await chat(page, 'amy', '!泡泡');
+    assert.ok(await page.evaluate(() => FishTank.fishes.get('amy').puff > 0), '換成河豚身體就會膨');
+    await H.sleep(700);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => window.FishTank);
+    await chat(page, 'amy', '我回來了');
+    assert.deepEqual(await parts(), { tail: 'shark', top: 'sail', body: 'puffer' });
+    await chat(page, 'amy', '!組裝 隨機');
+    await advance(page, 1);
+    assert.ok((await parts()).body);
+    await chat(page, 'amy', '!組裝 關');
+    assert.equal(await parts(), null);
+    await chat(page, 'amy', '!尾巴 觸手');
+    await chat(page, 'amy', '!小丑魚');
+    assert.equal(await parts(), null);
+    assert.deepEqual(page.errors, []);
+  });
+
+  test('組裝的魚種：打名字就變身，畫得出來；設定拿掉後換回一般的魚', async (t) => {
+    const page = await open(t, '&cd=0&fish=' + encodeURIComponent('火龍|ff3030|1.5|80|body.eel,tail.betta,side.wing,eye.sharp,feature.lure,feature.teeth,mark.scales,wear.crown'));
+    await chat(page, 'amy', '!火龍');
+    assert.equal((await fish(page, 'amy')).species, 'b:火龍');
+    await chat(page, 'amy', '!頭像 關');
+    await advance(page, 3);
+    assert.match(await page.$eval('#help', (e) => e.textContent), /!火龍/);
+    await page.evaluate(() => FishTank.applyOptions('?demo=1'));
+    assert.ok(C.SPECIES_IDS.includes((await fish(page, 'amy')).species));
+    await advance(page, 0.2);
+    assert.deepEqual(page.errors, []);
+  });
+
+  test('每個零件都畫得出來，圖片魚不能換零件', async (t) => {
+    const page = await open(t, '&cd=0&skin=' + encodeURIComponent('小雞|data:image/png;base64,' + H.PNG.toString('base64')));
+    const n = await page.evaluate(() => {
+      const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      g.canvas.width = g.canvas.height = 300;
+      const ink = (parts, puff) => {
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.clearRect(0, 0, 300, 300);
+        g.translate(150, 150);
+        FishParts.drawFish(g, { parts, own: '#ff8a2a', L: 120, sw: 5, t: 1, now: 1000, S: 1, hue: 40, puff, state: 'swim' });
+        let s = 0;
+        for (const v of g.getImageData(0, 0, 300, 300).data) s = (s * 31 + v) | 0;
+        return s;
+      };
+      const same = [];
+      for (const [slot, table] of Object.entries(FishCore.PARTS)) {
+        const seen = new Map();
+        for (const id of Object.keys(table)) {
+          const k = ink(FishCore.parseParts((slot === 'body' ? '' : 'body.goldfish,') + slot + '.' + id), 0.5);
+          if (seen.has(k)) same.push(slot + '.' + id + '=' + seen.get(k));
+          seen.set(k, id);
+        }
+      }
+      return same;
+    });
+    assert.deepEqual(n, [], '每個零件看起來都不一樣');
+    await chat(page, 'amy', '!小雞');
+    await chat(page, 'amy', '!尾巴 鯊魚');
+    assert.match((await fish(page, 'amy')).say, /圖片魚/);
+    assert.deepEqual(page.errors, []);
+  });
 }

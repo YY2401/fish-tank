@@ -4,3 +4,4 @@ node_modules/
 docs/*_check/
 docs/video/*_frames/
 docs/video/*_manual.json
+dist/

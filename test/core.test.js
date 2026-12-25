@@ -213,3 +213,45 @@ test('YouTube：金鑰不經過即時同步；!抱 @中文名字 認得出來', 
   assert.equal(C.parseCommand('!抱 bob').target, 'bob');
   assert.equal(C.parseCommand('!餵 @小明 吃飯').target, '小明');
 });
+
+test('零件：每個零件都有畫法，內建魚種都是用零件組的', () => {
+  const P = require('../fish-parts.js');
+  for (const [slot, table] of Object.entries({ body: P.BODY, tail: P.TAIL, top: P.TOP, side: P.SIDE, mark: P.MARK, feature: P.FEATURE })) {
+    assert.deepStrictEqual(Object.keys(table).sort(), Object.keys(C.PARTS[slot]).sort(), slot);
+  }
+  assert.deepStrictEqual(Object.keys(C.PARTS.wear), Object.keys(C.WEARS));
+  assert.deepStrictEqual(Object.keys(C.RECIPES).sort(), [...C.SPECIES_IDS].sort());
+  for (const r of Object.values(C.RECIPES)) for (const v of Object.values(P.extent(r.parts))) assert.ok(v > 0 && v < 1.2);
+});
+
+test('零件文字：寫進網址再讀回來一樣；亂填的不會壞掉', () => {
+  const text = 'body.box~1.2,tail.shark~1~0~0~1,top.sail~1~0~-0.1,eye.big~1~0~0~0~ff0000,wear.hat~0.5~-0.1,wear.bow~1~0~0~0~rainbow';
+  assert.strictEqual(C.stringifyParts(C.parseParts(text)), text);
+  for (const r of Object.values(C.RECIPES)) assert.deepStrictEqual(C.parseParts(C.stringifyParts(r.parts)), r.parts);
+  const bad = C.parseParts('tail.constructor,__proto__.x,constructor.name,tail.shark~99~-9~x~999~red,tail.koi,mark.spots,mark.spots,mark.stars,mark.hearts,mark.fade');
+  assert.deepStrictEqual(bad.map((q) => q.slot + '.' + q.id), ['body.goldfish', 'tail.shark', 'mark.spots', 'mark.stars', 'mark.hearts']);
+  assert.deepStrictEqual(bad[1], { slot: 'tail', id: 'shark', s: 3, x: -1, y: 0, r: 180, c: '' });
+});
+
+test('組裝的魚種：網址參數 fish，跟上傳的同名就不要，直接打名字能變身', () => {
+  const o = C.readOptions('?skin=' + encodeURIComponent('小雞|https://a.example/c.png') + ['火龍|ff0000|1.5|80|body.eel,tail.betta', '小雞|ff0000|1|50|body.box', '壞的', '有 空白|ff0000|1|50|body.box'].map((x) => '&fish=' + encodeURIComponent(x)).join(''));
+  assert.deepStrictEqual(o.fishes.map((k) => k.name), ['火龍']);
+  assert.strictEqual(C.stringifyFish(o.fishes[0]), '火龍|ff0000|1.5|80|body.eel,tail.betta');
+  assert.deepStrictEqual(C.parseCommand('!火龍', o.fishes), { cmd: 'skin', arg: 'b:火龍', target: null });
+});
+
+test('換零件指令：部位＋零件或魚種名稱、隨機、還原', () => {
+  const part = (t) => C.parsePart(C.parseCommand(t).arg);
+  assert.deepStrictEqual(part('!尾巴 鯊魚'), { slot: 'tail', id: 'shark' });
+  assert.deepStrictEqual(part('!組裝 眼睛 雙眼'), { slot: 'eye', id: 'twin' });
+  assert.deepStrictEqual(part('!特徵 關'), { slot: 'feature', id: '' });
+  assert.deepStrictEqual(part('!身體 關'), { slot: 'body', id: null }); // 身體不能拿掉
+  assert.deepStrictEqual(part('!尾巴'), { slot: 'tail', id: null });
+  assert.deepStrictEqual(part('!組裝 隨機'), { random: true });
+  assert.deepStrictEqual(part('!組裝 關'), { reset: true });
+  assert.deepStrictEqual(part('!組裝'), {});
+  assert.strictEqual(C.parseCommand('!眼睛 開心').cmd, 'face'); // 原本的指令不受影響
+  assert.strictEqual(C.buildAliases({}, ['part'])['尾巴'], undefined);
+  assert.strictEqual(C.cleanSwap({ tail: 'nope', __proto__x: 'a', body: '' }), null);
+  for (let i = 0; i < 50; i++) { const r = C.randomSwap(Math.random, (x) => !x.rare); for (const [s, id] of Object.entries(r)) assert.ok(!id || !C.PARTS[s][id].rare); }
+});

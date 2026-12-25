@@ -1,6 +1,6 @@
 /* 水族箱畫面：讀聊天室 → 每位觀眾一隻魚，Canvas 模擬與繪製 */
 (function () {
-  const C = FishCore;
+  const C = FishCore, P = FishParts;
   // 設定：先讀網址；開台中設定頁改了會即時換成新的（見最下面的「即時同步」）
   const opt = C.readOptions(location.search);
   const LIVE_STORE = 'fishtank.live.' + opt.room;
@@ -38,10 +38,17 @@
   const parts = []; // 粒子：泡泡、水花、愛心、zzz
   const cool = {};
   let now = performance.now();
-  const SKIN = Object.fromEntries(opt.skins.map((k) => [k.id, { name: k.name, url: k.url, color: '#ffffff', scale: 1.15, speed: 50, custom: true }]));
+  const SKIN = {};
+  function loadSkins() {
+    for (const k of Object.keys(SKIN)) if (!SKIN[k].owner) delete SKIN[k];
+    for (const k of opt.skins) SKIN[k.id] = { name: k.name, url: k.url, color: '#ffffff', scale: 1.15, speed: 50 };
+    for (const k of opt.fishes) SKIN[k.id] = { name: k.name, color: k.color, scale: k.scale, speed: k.speed, recipe: { color: k.color, parts: k.parts } };
+  }
+  loadSkins();
+  const channelFish = () => [...opt.skins, ...opt.fishes]; // 本頻道限定魚種：上傳的圖＋組裝的
   // 觀眾提交、管理員核准過的個人魚（魚種 ID 是 u:帳號，只有本人能用）
   function registerMine(login, display, url) {
-    SKIN['u:' + login] = { name: `${display || login} 的魚`, url, color: '#ffffff', scale: 1.15, speed: 50, custom: true, owner: login };
+    SKIN['u:' + login] = { name: `${display || login} 的魚`, url, color: '#ffffff', scale: 1.15, speed: 50, owner: login };
   }
   const pending = new Map(); // 等待核准的提交：帳號 → { url, display }
   let frameDt = 0.016;
@@ -53,7 +60,7 @@
   let saveTimer = 0;
   const dirty = new Set(); // 還沒寫進試算表的帳號
   function saveProfile(f) {
-    profiles[f.login] = { display: f.display, species: f.species, color: f.color, size: +f.size.toFixed(2), unlocked: f.unlocked.slice(), avatar: f.avatar, wear: f.wear, pattern: f.pattern, mine: f.mine, color2: f.color2, wearColor: f.wearColor, sizePick: f.sizePick, tag: f.tag, face: f.expr };
+    profiles[f.login] = { display: f.display, species: f.species, color: f.color, size: +f.size.toFixed(2), unlocked: f.unlocked.slice(), avatar: f.avatar, wear: f.wear, pattern: f.pattern, mine: f.mine, color2: f.color2, wearColor: f.wearColor, sizePick: f.sizePick, tag: f.tag, face: f.expr, parts: f.parts };
     dirty.add(f.login);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(profiles)); } catch { /* 無痕或封鎖儲存：只是不記外觀 */ } }, 500);
@@ -70,6 +77,7 @@
     f.sizePick = C.SIZES[p.sizePick] ? p.sizePick : null;
     f.tag = p.tag === 'hide' || C.hex6(p.tag) ? p.tag : null;
     f.expr = C.EXPRESSIONS[p.face] ? p.face : null; // 表情（f.face 是魚頭朝哪邊）
+    f.parts = C.cleanSwap(p.parts); // 換過的零件
     f.color = p.color || null;
     f.size = clamp(+p.size || 1, 0.6, opt.ui.maxsize);
     f.unlocked = Array.isArray(p.unlocked) ? p.unlocked.filter((id) => C.SPECIES[id]) : [];
@@ -311,44 +319,27 @@
   }
 
   // ───────── 顏色小工具 ─────────
-  function hexRgb(h) {
-    const n = parseInt(h.slice(1), 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
   function rgba(hex, a) {
-    const [r, g, b] = hexRgb(C.hex6(hex) || '#ffffff');
+    const [r, g, b] = P.hexRgb(C.hex6(hex) || '#ffffff');
     return `rgba(${r},${g},${b},${a})`;
   }
-  function shade(hex, amt) { // amt > 0 變亮、< 0 變暗
-    const [r, g, bl] = hexRgb(hex);
-    const t = amt < 0 ? 0 : 255, a = Math.abs(amt);
-    return `rgb(${Math.round(r + (t - r) * a)},${Math.round(g + (t - g) * a)},${Math.round(bl + (t - bl) * a)})`;
-  }
-  function hslHex(h, s, l) {
-    s /= 100; l /= 100;
-    const k = (n) => (n + h / 30) % 12;
-    const a = s * Math.min(l, 1 - l);
-    const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
-    return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
-  }
-  // 副色（鰭、尾巴、花紋）、配件色：沒設定就用 fallback
-  function tint(v, f, fallback) {
-    if (v === 'rainbow') return hslHex((now / 20 + f.hue + 120) % 360, 85, 60);
-    return v || fallback;
-  }
-  const fin = (f, fallback) => tint(f.color2, f, fallback);
-
-  function colorOf(f) {
-    if (f.color === 'rainbow') return hslHex((now / 20 + f.hue) % 360, 85, 60);
-    return f.color || spec(f.species).color;
-  }
+  const colorOf = (f) => (f.color === 'rainbow' ? P.rainbow({ now, hue: f.hue }) : f.color || spec(f.species).color);
 
   // 魚種資料：內建魚種，或實況主在設定頁加的自訂魚種（一張圖）
   function spec(id) { return C.SPECIES[id] || SKIN[id] || C.SPECIES.goldfish; }
+  // 這隻魚現在的組法：魚種的零件＋觀眾換過的；圖片魚沒有零件，回傳 null
+  function recipeOf(f) {
+    const base = C.RECIPES[f.species] || (SKIN[f.species] ? SKIN[f.species].recipe || null : C.RECIPES.goldfish);
+    if (!base || !f.parts) return base;
+    if (f.madeOf !== base || f.madeWith !== f.parts) { f.made = C.swapParts(base, f.parts); f.madeOf = base; f.madeWith = f.parts; }
+    return f.made;
+  }
+  // 身體的形狀決定動作：河豚會膨、鯨魚會噴水、水母會飄
+  function bodyIs(f, ...ids) { const r = recipeOf(f); return !!r && ids.includes(P.bodyId(r.parts)); }
   // 「鯊魚」「shark」「小雞」（自訂）→ 魚種 ID
   function findSkin(word) {
     const w = String(word || '').trim().toLowerCase();
-    const k = opt.skins.find((s) => s.id.toLowerCase() === w || s.name.toLowerCase() === w);
+    const k = channelFish().find((s) => s.id.toLowerCase() === w || s.name.toLowerCase() === w);
     return k ? k.id : C.findSpecies(word);
   }
 
@@ -366,17 +357,12 @@
 
   // ───────── 魚 ─────────
   function bodyLen(f) { return 44 * S * opt.scale * spec(f.species).scale * f.size * (f.sizePick ? C.SIZES[f.sizePick].k : 1); }
-  // 魚身往上、往下各佔幾倍身長（放名字和泡泡用）
-  const TOP = { goldfish: 0.36, clown: 0.32, puffer: 0.32, angel: 0.72, shark: 0.36, jelly: 0.38, whale: 0.24, narwhal: 0.22, koi: 0.24 };
-  const BOTTOM = { goldfish: 0.28, clown: 0.26, puffer: 0.3, angel: 0.72, shark: 0.28, jelly: 0.72, whale: 0.22, narwhal: 0.18, koi: 0.2 };
-  function extent(f, table) {
-    let k = table[f.species];
-    if (k === undefined) { // 自訂魚種：看圖片的長寬比
-      const im = image(spec(f.species).url);
-      k = im ? (im.naturalHeight / im.naturalWidth) * 0.5 : 0.35;
-    }
-    const v = k * bodyLen(f);
-    return f.species === 'puffer' ? v * (1 + f.puff * 0.55) : v;
+  // 魚身往上、往下各佔多少像素（放名字和泡泡用）；圖片魚看長寬比
+  function extent(f, dir) {
+    const r = recipeOf(f);
+    if (r) return P.extent(r.parts, f.puff)[dir] * bodyLen(f);
+    const im = image(spec(f.species).url);
+    return (im ? (im.naturalHeight / im.naturalWidth) * 0.5 : 0.35) * bodyLen(f);
   }
 
   function canUse(f, id) {
@@ -392,7 +378,7 @@
       display: msg.display || msg.login,
       badges: msg.badges || {},
       species: C.defaultSpecies(msg.login),
-      color: null, size: 1, unlocked: [], avatar: null, wear: null, pattern: null, mine: null, color2: null, wearColor: null, sizePick: null, tag: null, expr: null,
+      color: null, size: 1, unlocked: [], avatar: null, wear: null, pattern: null, mine: null, color2: null, wearColor: null, sizePick: null, tag: null, expr: null, parts: null,
       hue: C.hashStr(msg.login) % 360,
       x: rx(0.1, 0.9),
       y: surfaceY - 30 * S,
@@ -504,7 +490,7 @@
       return;
     }
 
-    const cmd = C.parseCommand(msg.text, opt.skins, opt.aliases);
+    const cmd = C.parseCommand(msg.text, channelFish(), opt.aliases);
     if (cmd && cmd.cmd === 'tank') {
       if (badges.broadcaster || badges.mod) tankCommand(cmd.arg, msg.login);
       return;
@@ -547,6 +533,7 @@
         if (!id) { speak(f, '可以變：' + skinNames().join('、'), 6, 60); break; }
         if (!canUse(f, id)) { speak(f, `${spec(id).name}是稀有魚種，${rareHint()}`, 8, 60); break; }
         f.species = id;
+        f.parts = null; // 換魚種就是整隻換掉
         poof(f);
         saveProfile(f);
         break;
@@ -576,8 +563,8 @@
         break;
       case 'bubble':
         wake();
-        if (f.species === 'puffer') f.puff = 1;
-        if (f.species === 'whale' || f.species === 'narwhal') f.spout = 0;
+        if (bodyIs(f, 'puffer')) f.puff = 1;
+        if (bodyIs(f, 'whale', 'narwhal')) f.spout = 0;
         for (let i = 0; i < 8; i++) bubble(f.x + f.dir * bodyLen(f) * 0.45, f.y, rand(2, 6) * S, i * 0.08);
         break;
       case 'feed': {
@@ -613,6 +600,9 @@
         saveProfile(f);
         break;
       }
+      case 'part':
+        changePart(f, C.parsePart(cmd.arg));
+        break;
       case 'mine':
         submitMine(f, cmd.arg);
         break;
@@ -665,6 +655,28 @@
     }
   }
 
+  // !尾巴 鯊魚、!組裝 隨機、!組裝 關：把自己的魚換上別種魚的零件
+  function changePart(f, q) {
+    if (!recipeOf(f)) { speak(f, '圖片魚不能換零件，先打 !金魚 之類的換回一般的魚', 6, 60); return; }
+    const free = (part) => !part.rare || canUse(f, part.rare);
+    const slots = Object.values(C.PART_SLOTS).filter((x) => x.words);
+    let next;
+    if (q.reset) next = null;
+    else if (q.random) next = C.randomSwap(Math.random, free);
+    else if (!q.slot) { speak(f, `可以換：${slots.map((x) => '!' + x.words[0]).join(' ')}，或 ${cmdWord('part')} 隨機`, 8, 80); return; }
+    else if (q.id === null) {
+      speak(f, `${C.PART_SLOTS[q.slot].name}有：${Object.values(C.PARTS[q.slot]).filter(free).map((x) => x.name).join('、')}`, 8, 100);
+      return;
+    } else {
+      const part = q.id && C.PARTS[q.slot][q.id];
+      if (part && !free(part)) { speak(f, `${part.name}要先有${spec(part.rare).name}，${rareHint()}`, 8, 60); return; }
+      next = { ...f.parts, [q.slot]: q.id };
+    }
+    f.parts = next;
+    poof(f);
+    saveProfile(f);
+  }
+
   // !我的魚 圖片網址：先放進待核准清單，管理員 !tank ok @名字 才會顯示；!我的魚 關 換回一般魚
   function submitMine(f, arg) {
     const url = String(arg || '').trim();
@@ -704,7 +716,7 @@
   }
 
   function skinNames() {
-    return [...C.SPECIES_IDS.filter((k) => !C.SPECIES[k].rare).map((k) => C.SPECIES[k].name), ...opt.skins.map((k) => k.name)];
+    return [...C.SPECIES_IDS.filter((k) => !C.SPECIES[k].rare).map((k) => C.SPECIES[k].name), ...channelFish().map((k) => k.name)];
   }
 
   // !頭像 表情符號 → 那個表情放到魚身上（只有 Twitch）；!頭像 大頭貼 → Twitch／YouTube 大頭貼；!頭像 關 → 拿掉
@@ -802,7 +814,7 @@
       const cy = rand(surfaceY + 100 * S, floorY - 100 * S);
       const school = [];
       for (let i = 0; i < n; i++) {
-        school.push({ x: (dir > 0 ? X0 - 80 * S : X1 + 80 * S) - dir * rand(0, 360) * S, y: cy + rand(-90, 90) * S, ph: rand(0, TAU), c: opt.ui.scc || hslHex(rand(0, 360), 80, 62) });
+        school.push({ x: (dir > 0 ? X0 - 80 * S : X1 + 80 * S) - dir * rand(0, 360) * S, y: cy + rand(-90, 90) * S, ph: rand(0, TAU), c: opt.ui.scc || P.hslHex(rand(0, 360), 80, 62) });
       }
       schools.push({ dir, list: school, t: 0 });
       if (by && by.login) {
@@ -838,7 +850,7 @@
         const d = Math.hypot(f.x - ev.x, f.y - ev.y);
         if (f.species === 'shark') { f.flee = 0; continue; } // 觀眾的鯊魚跟著大鯊魚
         if (d < 300 * S && f.state !== 'jump') {
-          if (f.flee <= 0) parts.push({ k: 'text', t: '!', color: '#ff4a4a', x: f.x, y: f.y - extent(f, TOP) - 6 * S, vx: 0, vy: -30 * S, r: 18 * S, life: 0, max: 0.8 });
+          if (f.flee <= 0) parts.push({ k: 'text', t: '!', color: '#ff4a4a', x: f.x, y: f.y - extent(f, 'up') - 6 * S, vx: 0, vy: -30 * S, r: 18 * S, life: 0, max: 0.8 });
           f.flee = 1.2;
           f.fleeX = ev.x;
           f.fleeY = ev.y;
@@ -986,7 +998,7 @@
     f.flee -= dt;
     f.st -= dt;
     // 鯨魚、獨角鯨偶爾噴水
-    if (f.species === 'whale' || f.species === 'narwhal') {
+    if (bodyIs(f, 'whale', 'narwhal')) {
       f.spout -= dt;
       if (f.spout <= 0) {
         f.spout = rand(6, 14);
@@ -1110,7 +1122,7 @@
       f.vx += ((dx / d) * s - f.vx) * Math.min(1, steer * dt);
       f.vy += ((dy / d) * s * 0.7 - f.vy) * Math.min(1, steer * dt);
       // 水母一縮一放往前
-      if (f.species === 'jelly') f.vy += Math.sin(t * 3 + f.hue) * 14 * S * dt;
+      if (bodyIs(f, 'jelly')) f.vy += Math.sin(t * 3 + f.hue) * 14 * S * dt;
     }
 
     f.x += f.vx * dt;
@@ -1293,12 +1305,13 @@
     ctx.restore();
   }
 
+  const BIG_SHARK = C.parseParts('body.shark,tail.shark,top.shark,mark.shark,side.shark,feature.teeth,feature.brow,eye.dot');
   function drawBigShark() {
     ctx.save();
     ctx.translate(ev.x, ev.y);
     ctx.scale(ev.dir, 1);
     ctx.rotate(Math.sin(ev.t * 1.5) * 0.06);
-    drawShark(ev.L, opt.ui.shc, Math.sin(ev.tail) * ev.L * 0.06, { state: 'swim' }, true);
+    P.drawFish(ctx, { parts: BIG_SHARK, own: opt.ui.shc, L: ev.L, sw: Math.sin(ev.tail) * ev.L * 0.06, t: now / 1000, now, S, hue: 0, puff: 0, state: 'swim' });
     ctx.restore();
   }
 
@@ -1333,7 +1346,7 @@
       ctx.globalAlpha = Math.min(1, a * 1.5);
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      heartPath(p.x, p.y, p.r * 0.45);
+      P.heartPath(ctx, p.x, p.y, p.r * 0.45);
       ctx.fill();
     } else if (p.k === 'text') {
       ctx.globalAlpha = Math.min(1, a * 1.5);
@@ -1347,7 +1360,6 @@
 
   function drawFish(f, t) {
     const L = bodyLen(f);
-    const c = colorOf(f);
     ctx.save();
     ctx.globalAlpha = f.alpha;
     ctx.translate(f.x, f.y);
@@ -1361,229 +1373,40 @@
       ctx.arc(0, 0, L * 0.7, 0, TAU);
       ctx.fill();
     }
-    if (f.species === 'jelly') {
-      ctx.rotate(f.spin);
-      drawJelly(L, c, t, f);
-      if (f.pattern) drawPattern(f, L, c);
-      if (f.wear) drawWear(f, L, t);
-    } else {
+    const sw = Math.sin(f.tail) * L * 0.09;
+    const r = recipeOf(f);
+    if (r && P.sideless(r.parts)) ctx.rotate(f.spin);
+    else {
       ctx.scale(f.face, 1);
       ctx.rotate(f.pitch + f.spin);
-      const sw = Math.sin(f.tail) * L * 0.09;
-      if (spec(f.species).custom) drawSkinImage(L, f);
-      else ({ goldfish: drawGoldfish, clown: drawClown, puffer: drawPuffer, angel: drawAngel, shark: drawShark, whale: drawWhale, narwhal: drawNarwhal, koi: drawKoi })[f.species](L, c, sw, f);
-      if (f.pattern) drawPattern(f, L, c);
-      if (f.wear) drawWear(f, L, t);
     }
+    const o = { L, sw, t, now, S, hue: f.hue, puff: f.puff, state: f.state, expr: f.expr, color: f.color, color2: f.color2, wear: f.wear, wearColor: f.wearColor, pattern: f.pattern };
+    if (r) P.drawFish(ctx, { ...o, parts: r.parts, base: r.base, own: r.color });
+    else drawSkinImage(L, f, o);
     ctx.restore();
     if (f.avatar) drawAvatar(f, L);
   }
 
-  // 魚身的大致形狀（花紋只畫在這裡面）與頭頂、眼睛的位置（配件放這裡），都用身長 L 的倍數
-  const BODY = {
-    goldfish: { rx: 0.42, ry: 0.26, head: [0.16, -0.24], eye: [0.24, -0.06] },
-    clown: { rx: 0.42, ry: 0.24, head: [0.18, -0.22], eye: [0.3, -0.05] },
-    puffer: { rx: 0.3, ry: 0.3, head: [0.1, -0.29], eye: [0.15, -0.09] },
-    angel: { rx: 0.33, ry: 0.27, head: [0.24, -0.16], eye: [0.26, -0.05] },
-    shark: { rx: 0.45, ry: 0.13, head: [0.3, -0.13], eye: [0.36, -0.04] },
-    whale: { rx: 0.48, ry: 0.18, head: [0.3, -0.18], eye: [0.32, 0.03] },
-    narwhal: { rx: 0.46, ry: 0.15, head: [0.3, -0.14], eye: [0.32, -0.01] },
-    koi: { rx: 0.46, ry: 0.18, head: [0.26, -0.16], eye: [0.3, -0.04] },
-    jelly: { rx: 0.3, ry: 0.26, head: [0, -0.28], eye: [0.1, -0.1], dome: true },
-  };
-  function bodyOf(f, L) {
-    let b = BODY[f.species];
-    if (!b) { // 自訂魚種：用圖片的長寬比
-      const im = image(spec(f.species).url);
-      const h = im ? (im.naturalHeight / im.naturalWidth) * 0.5 : 0.3;
-      b = { rx: 0.42, ry: h * 0.8, head: [0.18, -h * 0.9], eye: [0.3, -h * 0.2] };
-    }
-    const k = f.species === 'puffer' ? 1 + f.puff * 0.55 : 1;
-    return { rx: b.rx * L * k, ry: b.ry * L * k, hx: b.head[0] * L * k, hy: b.head[1] * L * k, ex: b.eye[0] * L * k, ey: b.eye[1] * L * k, dome: b.dome };
-  }
-
-  // 花紋：條紋、斑點、星星、愛心（只畫在魚身的後 2/3，不蓋到眼睛）
-  function drawPattern(f, L, c) {
-    const b = bodyOf(f, L);
-    const [r, g, bl] = c[0] === '#' ? hexRgb(c) : [200, 200, 200];
-    const ink = r * 0.3 + g * 0.59 + bl * 0.11 > 150 ? 'rgba(40,30,60,0.35)' : 'rgba(255,255,255,0.55)';
-    ctx.save();
-    ctx.beginPath();
-    if (b.dome) ctx.ellipse(0, 0, b.rx, b.ry, 0, Math.PI, 0);
-    else ctx.ellipse(0, 0, b.rx * 0.96, b.ry * 0.92, 0, 0, TAU);
-    ctx.clip();
-    ctx.beginPath();
-    ctx.rect(-b.rx * 1.2, -b.ry * 1.2, b.rx * (b.dome ? 2.4 : 1.55), b.ry * 2.4);
-    ctx.clip();
-    ctx.fillStyle = f.color2 ? tint(f.color2, f, ink) : ink;
-    const seed = f.hue;
-    const u = Math.max(L * 0.05, 2 * S);
-    if (f.pattern === 'stripes') {
-      for (let x = -b.rx; x < b.rx * 0.4; x += u * 3.2) ctx.fillRect(x, -b.ry * 1.2, u * 1.3, b.ry * 2.4);
-    } else {
-      for (let i = 0; i < 7; i++) {
-        const x = -b.rx * 0.85 + ((seed * (i + 3) * 37) % 100) / 100 * b.rx * 1.2;
-        const y = -b.ry * 0.7 + ((seed * (i + 7) * 53) % 100) / 100 * b.ry * 1.4;
-        const s = u * (0.8 + ((seed + i * 17) % 5) / 10);
-        ctx.beginPath();
-        if (f.pattern === 'spots') ctx.arc(x, y, s, 0, TAU);
-        else if (f.pattern === 'stars') starPath(x, y, s * 1.4, s * 0.6);
-        else heartPath(x, y, s * 1.2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-  function starPath(x, y, ro, ri) {
-    for (let i = 0; i < 10; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? ri : ro;
-      i ? ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r) : ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
-    }
-    ctx.closePath();
-  }
-  function heartPath(x, y, s) {
-    ctx.moveTo(x, y + s * 0.8);
-    ctx.bezierCurveTo(x - s * 1.4, y - s * 0.2, x - s * 0.6, y - s * 1.2, x, y - s * 0.4);
-    ctx.bezierCurveTo(x + s * 0.6, y - s * 1.2, x + s * 1.4, y - s * 0.2, x, y + s * 0.8);
-  }
-
-  // 配件：畫在魚的座標裡（跟著魚轉向、傾斜）
-  function drawWear(f, L, t) {
-    const b = bodyOf(f, L);
-    const u = clamp(L * 0.2, 7 * S, 30 * S);
-    const x = b.hx, y = b.hy;
-    const wc = (d) => tint(f.wearColor, f, d);
-    ctx.save();
-    ctx.lineJoin = 'round';
-    switch (f.wear) {
-      case 'hat': // 禮帽
-        ctx.fillStyle = wc('#22222a');
-        ctx.fillRect(x - u * 0.45, y - u * 1.0, u * 0.9, u * 0.95);
-        ctx.fillStyle = '#c0304a';
-        ctx.fillRect(x - u * 0.45, y - u * 0.3, u * 0.9, u * 0.2);
-        ctx.fillStyle = wc('#22222a');
-        ctx.beginPath();
-        ctx.ellipse(x, y, u * 0.8, u * 0.16, 0, 0, TAU);
-        ctx.fill();
-        break;
-      case 'crown':
-        ctx.fillStyle = wc('#ffcf3a');
-        ctx.strokeStyle = '#c99400';
-        ctx.lineWidth = Math.max(1, u * 0.06);
-        ctx.beginPath();
-        ctx.moveTo(x - u * 0.6, y + u * 0.05);
-        ctx.lineTo(x - u * 0.65, y - u * 0.6);
-        ctx.lineTo(x - u * 0.3, y - u * 0.3);
-        ctx.lineTo(x, y - u * 0.8);
-        ctx.lineTo(x + u * 0.3, y - u * 0.3);
-        ctx.lineTo(x + u * 0.65, y - u * 0.6);
-        ctx.lineTo(x + u * 0.6, y + u * 0.05);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#e8435a';
-        for (const dx of [-0.32, 0, 0.32]) { ctx.beginPath(); ctx.arc(x + dx * u, y - u * 0.12, u * 0.09, 0, TAU); ctx.fill(); }
-        break;
-      case 'glasses': // 墨鏡：一片鏡片蓋在眼睛上，鏡腳往後
-        ctx.fillStyle = wc('rgba(20,20,30,0.92)');
-        ctx.strokeStyle = '#111';
-        ctx.lineWidth = Math.max(1.2, u * 0.1);
-        ctx.beginPath();
-        ctx.roundRect(b.ex - u * 0.32, b.ey - u * 0.22, u * 0.64, u * 0.44, u * 0.16);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(b.ex - u * 0.32, b.ey - u * 0.08);
-        ctx.lineTo(b.ex - u * 0.95, b.ey - u * 0.2);
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.5)';
-        ctx.fillRect(b.ex - u * 0.18, b.ey - u * 0.14, u * 0.12, u * 0.12);
-        break;
-      case 'bow':
-        ctx.fillStyle = wc('#ff6fae');
-        ctx.beginPath();
-        ctx.moveTo(x - u * 0.15, y - u * 0.15);
-        ctx.lineTo(x - u * 0.7, y - u * 0.5);
-        ctx.lineTo(x - u * 0.7, y + u * 0.15);
-        ctx.closePath();
-        ctx.moveTo(x - u * 0.15, y - u * 0.15);
-        ctx.lineTo(x + u * 0.4, y - u * 0.5);
-        ctx.lineTo(x + u * 0.4, y + u * 0.15);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#e0408a';
-        ctx.beginPath();
-        ctx.arc(x - u * 0.15, y - u * 0.17, u * 0.16, 0, TAU);
-        ctx.fill();
-        break;
-      case 'pirate':
-        ctx.fillStyle = wc('#1d1d22');
-        ctx.beginPath();
-        ctx.moveTo(x - u * 0.9, y + u * 0.05);
-        ctx.quadraticCurveTo(x - u * 0.6, y - u * 0.9, x, y - u * 0.75);
-        ctx.quadraticCurveTo(x + u * 0.6, y - u * 0.9, x + u * 0.9, y + u * 0.05);
-        ctx.quadraticCurveTo(x, y - u * 0.2, x - u * 0.9, y + u * 0.05);
-        ctx.fill();
-        ctx.fillStyle = '#f2f2f2';
-        ctx.beginPath();
-        ctx.arc(x, y - u * 0.42, u * 0.13, 0, TAU);
-        ctx.fill();
-        ctx.fillRect(x - u * 0.16, y - u * 0.3, u * 0.32, u * 0.05);
-        break;
-      case 'flower':
-        for (let i = 0; i < 5; i++) {
-          const a = (i / 5) * TAU - Math.PI / 2;
-          ctx.fillStyle = i % 2 ? wc('#ff8ac0') : f.wearColor ? shade(C.hex6(f.wearColor) || '#ffa8d0', 0.25) : '#ffa8d0';
-          ctx.beginPath();
-          ctx.arc(x + Math.cos(a) * u * 0.3, y - u * 0.35 + Math.sin(a) * u * 0.3, u * 0.22, 0, TAU);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#ffd23f';
-        ctx.beginPath();
-        ctx.arc(x, y - u * 0.35, u * 0.16, 0, TAU);
-        ctx.fill();
-        break;
-      case 'headphones':
-        ctx.strokeStyle = '#2b2b38';
-        ctx.lineWidth = Math.max(2, u * 0.16);
-        ctx.beginPath();
-        ctx.arc(x - u * 0.15, y + u * 0.35, u * 0.6, Math.PI * 1.1, Math.PI * 1.9);
-        ctx.stroke();
-        ctx.fillStyle = wc('#ff5a5a');
-        ctx.beginPath();
-        ctx.ellipse(b.ex - u * 0.55, b.ey, u * 0.22, u * 0.3, 0, 0, TAU);
-        ctx.fill();
-        break;
-      case 'halo': {
-        const fy = y - u * 0.55 + Math.sin(t * 3 + f.hue) * u * 0.08;
-        ctx.strokeStyle = wc('#ffe37a');
-        ctx.lineWidth = Math.max(2, u * 0.14);
-        ctx.shadowColor = '#fff3b0';
-        ctx.shadowBlur = 8 * S;
-        ctx.beginPath();
-        ctx.ellipse(x, fy, u * 0.5, u * 0.16, 0, 0, TAU);
-        ctx.stroke();
-        break;
-      }
-    }
-    ctx.restore();
-  }
-
-  // 自訂魚種：實況主上傳的圖（魚頭朝右），跟著尾巴節奏輕輕擺動、伸縮
-  function drawSkinImage(L, f) {
+  // 圖片魚（實況主上傳、觀眾提交；魚頭朝右）：跟著尾巴節奏輕輕擺動、伸縮
+  function drawSkinImage(L, f, o) {
     const im = image(spec(f.species).url);
-    if (!im) return;
-    const h = L * (im.naturalHeight / im.naturalWidth);
-    ctx.rotate(Math.sin(f.tail) * 0.06);
-    ctx.scale(1 + Math.sin(f.tail * 2) * 0.03, 1);
-    ctx.drawImage(im, -L / 2, -h / 2, L, h);
+    const h = im ? (im.naturalHeight / im.naturalWidth) * 0.5 : 0.3;
+    if (im) {
+      ctx.rotate(Math.sin(f.tail) * 0.06);
+      ctx.scale(1 + Math.sin(f.tail * 2) * 0.03, 1);
+      ctx.drawImage(im, -L / 2, -h * L, L, h * 2 * L);
+    }
+    P.dress(ctx, o, { rx: 0.42 * L, ry: h * 0.8 * L, hx: 0.18 * L, hy: -h * 0.9 * L, ex: 0.3 * L, ey: -h * 0.2 * L }, colorOf(f));
   }
 
   // 頭像（表情符號或大頭貼）：圓形貼在魚身上，不跟著左右翻轉（字才不會反過來）
   function drawAvatar(f, L) {
     const im = image(f.avatar.url);
     if (!im) return;
-    const r = clamp(bodyOf(f, L).ry * 0.95, 8 * S, 40 * S); // 看魚身大小（不含神仙魚的長鰭）
-    const x = f.x, y = f.species === 'jelly' ? f.y - L * 0.14 : f.y;
+    const rec = recipeOf(f);
+    const half = rec ? P.bodyHeight(rec.parts, f.puff) * L : extent(f, 'up') * 0.8;
+    const r = clamp(half * 0.95, 8 * S, 40 * S); // 看魚身大小（不含神仙魚的長鰭）
+    const x = f.x, y = bodyIs(f, 'jelly') ? f.y - L * 0.14 : f.y;
     ctx.save();
     ctx.globalAlpha = f.alpha;
     ctx.fillStyle = '#fff';
@@ -1600,446 +1423,6 @@
       ctx.drawImage(im, x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
     }
     ctx.restore();
-  }
-
-  function eye(x, y, r, f) {
-    const ink = '#14141c';
-    const line = (w) => { ctx.strokeStyle = ink; ctx.lineWidth = Math.max(1, r * w); ctx.lineCap = 'round'; };
-    if (f.state === 'sleep' || f.expr === 'sleepy') {
-      if (f.expr === 'sleepy' && f.state !== 'sleep') { // 半閉的眼睛
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI);
-        ctx.fill();
-        ctx.fillStyle = ink;
-        ctx.beginPath();
-        ctx.arc(x + r * 0.25, y + r * 0.15, r * 0.5, 0, Math.PI);
-        ctx.fill();
-        line(0.3);
-        ctx.beginPath();
-        ctx.moveTo(x - r, y);
-        ctx.lineTo(x + r, y);
-        ctx.stroke();
-        return;
-      }
-      ctx.strokeStyle = '#1a1a22';
-      ctx.lineWidth = Math.max(1, r * 0.4);
-      ctx.beginPath();
-      ctx.arc(x, y - r * 0.2, r * 0.8, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.stroke();
-      return;
-    }
-    if (f.expr === 'happy' || f.expr === 'wink') { // ^ 形的笑眼
-      line(0.35);
-      ctx.beginPath();
-      ctx.arc(x, y + r * 0.3, r * 0.75, 1.15 * Math.PI, 1.85 * Math.PI);
-      ctx.stroke();
-      if (f.expr === 'happy') return;
-    }
-    if (f.expr === 'wink') return;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(x, y, r * (f.expr === 'surprised' ? 1.25 : 1), 0, TAU);
-    ctx.fill();
-    if (f.expr === 'love' || f.expr === 'star') { // 愛心眼、星星眼
-      ctx.fillStyle = f.expr === 'love' ? '#ff3d7a' : '#ffc400';
-      ctx.beginPath();
-      if (f.expr === 'love') heartPath(x + r * 0.1, y + r * 0.1, r * 0.75);
-      else starPath(x + r * 0.1, y, r * 0.95, r * 0.42);
-      ctx.fill();
-      return;
-    }
-    if (f.expr === 'dizzy') { // 漩渦眼
-      line(0.18);
-      ctx.beginPath();
-      for (let i = 0; i < 24; i++) {
-        const a = i * 0.55, rr = (i / 24) * r * 0.8;
-        i ? ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : ctx.moveTo(x, y);
-      }
-      ctx.stroke();
-      return;
-    }
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    ctx.arc(x + r * 0.25, y, r * (f.expr === 'surprised' ? 0.35 : 0.6), 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(x + r * 0.4, y - r * 0.3, r * 0.22, 0, TAU);
-    ctx.fill();
-    if (f.expr === 'angry') { // 斜斜的眉毛
-      line(0.35);
-      ctx.beginPath();
-      ctx.moveTo(x - r * 0.9, y - r * 1.35);
-      ctx.lineTo(x + r * 0.9, y - r * 0.75);
-      ctx.stroke();
-    }
-  }
-
-  function bodyFill(L, c, h) {
-    const g = ctx.createLinearGradient(0, -h, 0, h);
-    g.addColorStop(0, shade(c, 0.25));
-    g.addColorStop(0.55, c);
-    g.addColorStop(1, shade(c, -0.25));
-    return g;
-  }
-
-  function drawGoldfish(L, c, sw, f) {
-    ctx.fillStyle = fin(f, shade(c, -0.05));
-    ctx.globalAlpha *= 0.9;
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.3, 0);
-    ctx.quadraticCurveTo(-L * 0.55, -L * 0.3 + sw, -L * 0.85, -L * 0.36 + sw * 1.6);
-    ctx.quadraticCurveTo(-L * 0.68, sw, -L * 0.85, L * 0.36 + sw * 1.6);
-    ctx.quadraticCurveTo(-L * 0.55, L * 0.3 + sw, -L * 0.3, 0);
-    ctx.fill();
-    ctx.globalAlpha /= 0.9;
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.18, -L * 0.2);
-    ctx.quadraticCurveTo(-L * 0.05, -L * 0.46, L * 0.12, -L * 0.22);
-    ctx.fill();
-    ctx.fillStyle = bodyFill(L, c, L * 0.26);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 0.42, L * 0.26, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = shade(c, 0.35);
-    ctx.beginPath();
-    ctx.ellipse(-L * 0.02, L * 0.14, L * 0.12, L * 0.05, 0.5 + sw / L, 0, TAU);
-    ctx.fill();
-    eye(L * 0.24, -L * 0.06, L * 0.065, f);
-  }
-
-  function drawClown(L, c, sw, f) {
-    const finPath = (path) => { ctx.fillStyle = fin(f, c); ctx.strokeStyle = '#111'; ctx.lineWidth = L * 0.025; ctx.beginPath(); path(); ctx.fill(); ctx.stroke(); };
-    finPath(() => { ctx.moveTo(-L * 0.36, 0); ctx.quadraticCurveTo(-L * 0.62, -L * 0.28 + sw, -L * 0.6, sw); ctx.quadraticCurveTo(-L * 0.62, L * 0.28 + sw, -L * 0.36, 0); });
-    finPath(() => { ctx.moveTo(-L * 0.2, -L * 0.18); ctx.quadraticCurveTo(0, -L * 0.42, L * 0.15, -L * 0.2); });
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 0.42, L * 0.24, 0, 0, TAU);
-    ctx.fillStyle = bodyFill(L, c, L * 0.24);
-    ctx.fill();
-    ctx.clip();
-    for (const x of [L * 0.2, -L * 0.04, -L * 0.3]) {
-      ctx.fillStyle = '#fff';
-      ctx.strokeStyle = '#111';
-      ctx.lineWidth = L * 0.025;
-      ctx.beginPath();
-      ctx.ellipse(x, 0, L * 0.055, L * 0.3, 0, 0, TAU);
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
-    ctx.strokeStyle = '#111';
-    ctx.lineWidth = L * 0.02;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 0.42, L * 0.24, 0, 0, TAU);
-    ctx.stroke();
-    eye(L * 0.3, -L * 0.05, L * 0.06, f);
-  }
-
-  function drawPuffer(L, c, sw, f) {
-    const r = L * 0.3 * (1 + f.puff * 0.55);
-    ctx.fillStyle = fin(f, shade(c, -0.15));
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.9, 0);
-    ctx.lineTo(-r * 0.9 - L * 0.22, -L * 0.14 + sw);
-    ctx.lineTo(-r * 0.9 - L * 0.22, L * 0.14 + sw);
-    ctx.fill();
-    if (f.puff > 0.05) {
-      ctx.strokeStyle = shade(c, -0.35);
-      ctx.lineWidth = L * 0.025;
-      for (let i = 0; i < 18; i++) {
-        const a = (i / 18) * TAU;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.95);
-        ctx.lineTo(Math.cos(a) * (r + L * 0.1 * f.puff), Math.sin(a) * (r + L * 0.1 * f.puff));
-        ctx.stroke();
-      }
-    }
-    ctx.fillStyle = bodyFill(L, c, r);
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,250,235,0.85)';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.92, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.fill();
-    ctx.fillStyle = shade(c, -0.4);
-    for (const [x, y] of [[-0.35, -0.45], [0.05, -0.6], [-0.6, -0.1], [-0.2, -0.15]]) {
-      ctx.beginPath();
-      ctx.arc(x * r, y * r, r * 0.08, 0, TAU);
-      ctx.fill();
-    }
-    ctx.fillStyle = shade(c, 0.2);
-    ctx.beginPath();
-    ctx.ellipse(r * 0.1, r * 0.2, L * 0.08, L * 0.035, 0.6 + sw / L * 3, 0, TAU);
-    ctx.fill();
-    eye(r * 0.5, -r * 0.3, L * 0.085, f);
-    ctx.strokeStyle = '#5a3a20';
-    ctx.lineWidth = L * 0.02;
-    ctx.beginPath();
-    ctx.arc(r * 0.85, r * 0.05, L * 0.03, 0, TAU);
-    ctx.stroke();
-  }
-
-  function drawAngel(L, c, sw, f) {
-    const dark = shade(c, -0.45);
-    ctx.fillStyle = fin(f, shade(c, -0.1));
-    ctx.beginPath();
-    ctx.moveTo(L * 0.05, -L * 0.24);
-    ctx.quadraticCurveTo(-L * 0.15, -L * 0.75, -L * 0.42, -L * 0.72 + sw * 0.5);
-    ctx.quadraticCurveTo(-L * 0.22, -L * 0.35, -L * 0.22, -L * 0.16);
-    ctx.moveTo(L * 0.05, L * 0.24);
-    ctx.quadraticCurveTo(-L * 0.15, L * 0.75, -L * 0.42, L * 0.72 + sw * 0.5);
-    ctx.quadraticCurveTo(-L * 0.22, L * 0.35, -L * 0.22, L * 0.16);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.28, 0);
-    ctx.lineTo(-L * 0.5, -L * 0.16 + sw);
-    ctx.lineTo(-L * 0.5, L * 0.16 + sw);
-    ctx.fill();
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(L * 0.42, 0);
-    ctx.quadraticCurveTo(L * 0.2, -L * 0.34, -L * 0.2, -L * 0.2);
-    ctx.lineTo(-L * 0.3, 0);
-    ctx.lineTo(-L * 0.2, L * 0.2);
-    ctx.quadraticCurveTo(L * 0.2, L * 0.34, L * 0.42, 0);
-    ctx.fillStyle = bodyFill(L, c, L * 0.3);
-    ctx.fill();
-    ctx.clip();
-    ctx.fillStyle = dark;
-    for (const x of [L * 0.18, -L * 0.08]) ctx.fillRect(x, -L, L * 0.06, L * 2);
-    ctx.restore();
-    eye(L * 0.26, -L * 0.05, L * 0.055, f);
-  }
-
-  function drawShark(L, c, sw, f, angry) {
-    ctx.fillStyle = fin(f, shade(c, -0.15));
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.4, 0);
-    ctx.lineTo(-L * 0.68, -L * 0.3 + sw * 1.3);
-    ctx.quadraticCurveTo(-L * 0.58, 0, -L * 0.66, L * 0.2 + sw * 1.3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.1, -L * 0.13);
-    ctx.lineTo(-L * 0.02, -L * 0.36);
-    ctx.lineTo(L * 0.1, -L * 0.13);
-    ctx.fill();
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(L * 0.5, L * 0.02);
-    ctx.quadraticCurveTo(L * 0.35, -L * 0.17, 0, -L * 0.15);
-    ctx.quadraticCurveTo(-L * 0.3, -L * 0.1, -L * 0.45, -L * 0.01);
-    ctx.lineTo(-L * 0.45, L * 0.03);
-    ctx.quadraticCurveTo(-L * 0.3, L * 0.1, 0, L * 0.13);
-    ctx.quadraticCurveTo(L * 0.35, L * 0.14, L * 0.5, L * 0.02);
-    ctx.fillStyle = bodyFill(L, c, L * 0.15);
-    ctx.fill();
-    ctx.clip();
-    ctx.fillStyle = 'rgba(245,248,252,0.95)';
-    ctx.beginPath();
-    ctx.ellipse(L * 0.05, L * 0.14, L * 0.5, L * 0.1, 0, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = fin(f, shade(c, -0.2));
-    ctx.beginPath();
-    ctx.moveTo(L * 0.12, L * 0.08);
-    ctx.lineTo(-L * 0.05, L * 0.28 + sw * 0.4);
-    ctx.lineTo(L * 0.0, L * 0.08);
-    ctx.fill();
-    ctx.strokeStyle = shade(c, -0.4);
-    ctx.lineWidth = L * 0.012;
-    for (let i = 0; i < 3; i++) {
-      ctx.beginPath();
-      ctx.moveTo(L * (0.22 - i * 0.035), -L * 0.06);
-      ctx.lineTo(L * (0.2 - i * 0.035), L * 0.05);
-      ctx.stroke();
-    }
-    if (angry) {
-      // 大鯊魚：露出牙齒和兇眼
-      ctx.fillStyle = '#2a0f14';
-      ctx.beginPath();
-      ctx.moveTo(L * 0.47, L * 0.05);
-      ctx.quadraticCurveTo(L * 0.38, L * 0.12, L * 0.28, L * 0.07);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      for (let i = 0; i < 5; i++) {
-        const x = L * (0.3 + i * 0.033);
-        ctx.beginPath();
-        ctx.moveTo(x, L * 0.07);
-        ctx.lineTo(x + L * 0.012, L * 0.095);
-        ctx.lineTo(x + L * 0.024, L * 0.07);
-        ctx.fill();
-      }
-      ctx.strokeStyle = '#111';
-      ctx.lineWidth = L * 0.01;
-      ctx.beginPath();
-      ctx.moveTo(L * 0.32, -L * 0.08);
-      ctx.lineTo(L * 0.39, -L * 0.05);
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(L * 0.44, L * 0.06);
-      ctx.quadraticCurveTo(L * 0.38, L * 0.09, L * 0.32, L * 0.07);
-      ctx.stroke();
-    }
-    if (f.state === 'sleep' || f.expr) eye(L * 0.36, -L * 0.04, L * 0.035, f);
-    else {
-      ctx.fillStyle = '#111';
-      ctx.beginPath();
-      ctx.arc(L * 0.36, -L * 0.04, L * 0.025, 0, TAU);
-      ctx.fill();
-    }
-  }
-
-  // 鯨魚和獨角鯨共用身形；slim 讓獨角鯨細一點
-  function whaleBody(L, c, sw, slim, f) {
-    const k = slim ? 0.8 : 1;
-    ctx.fillStyle = fin(f, shade(c, -0.15));
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.46, 0);
-    ctx.quadraticCurveTo(-L * 0.58, -L * 0.18 * k + sw, -L * 0.72, -L * 0.15 * k + sw * 1.4);
-    ctx.quadraticCurveTo(-L * 0.62, sw, -L * 0.72, L * 0.13 * k + sw * 1.4);
-    ctx.quadraticCurveTo(-L * 0.58, L * 0.16 * k + sw, -L * 0.46, 0);
-    ctx.fill();
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(L * 0.5, L * 0.02);
-    ctx.bezierCurveTo(L * 0.5, -L * 0.22 * k, L * 0.1, -L * 0.24 * k, -L * 0.2, -L * 0.13 * k);
-    ctx.quadraticCurveTo(-L * 0.4, -L * 0.06 * k, -L * 0.5, -L * 0.02 + sw * 0.3);
-    ctx.lineTo(-L * 0.5, L * 0.03 + sw * 0.3);
-    ctx.quadraticCurveTo(-L * 0.3, L * 0.12 * k, 0, L * 0.17 * k);
-    ctx.bezierCurveTo(L * 0.3, L * 0.2 * k, L * 0.5, L * 0.15 * k, L * 0.5, L * 0.02);
-    ctx.fillStyle = bodyFill(L, c, L * 0.2 * k);
-    ctx.fill();
-    ctx.clip();
-    return k;
-  }
-
-  function drawWhale(L, c, sw, f) {
-    whaleBody(L, c, sw, false, f);
-    ctx.fillStyle = 'rgba(238,242,248,0.92)';
-    ctx.beginPath();
-    ctx.ellipse(L * 0.12, L * 0.17, L * 0.42, L * 0.08, 0, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(120,140,170,0.6)';
-    ctx.lineWidth = L * 0.008;
-    for (let i = 0; i < 5; i++) {
-      ctx.beginPath();
-      ctx.moveTo(L * 0.42 - i * L * 0.02, L * (0.1 + i * 0.012));
-      ctx.lineTo(-L * 0.1, L * (0.12 + i * 0.012));
-      ctx.stroke();
-    }
-    ctx.restore();
-    ctx.fillStyle = fin(f, shade(c, -0.2));
-    ctx.beginPath();
-    ctx.ellipse(L * 0.1, L * 0.14, L * 0.12, L * 0.035, 0.5 + sw / L, 0, TAU);
-    ctx.fill();
-    eye(L * 0.32, L * 0.03, L * 0.028, f);
-    ctx.strokeStyle = shade(c, -0.45);
-    ctx.lineWidth = L * 0.01;
-    ctx.beginPath();
-    ctx.moveTo(L * 0.49, L * 0.05);
-    ctx.quadraticCurveTo(L * 0.42, L * 0.09, L * 0.28, L * 0.07);
-    ctx.stroke();
-  }
-
-  function drawNarwhal(L, c, sw, f) {
-    // 角
-    ctx.strokeStyle = '#f2e6c8';
-    ctx.lineWidth = L * 0.025;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(L * 0.46, -L * 0.03);
-    ctx.lineTo(L * 0.95, -L * 0.12);
-    ctx.stroke();
-    ctx.strokeStyle = '#c9b88e';
-    ctx.lineWidth = L * 0.008;
-    for (let i = 0; i < 6; i++) {
-      const x = L * (0.52 + i * 0.07), y = -L * (0.04 + i * 0.013);
-      ctx.beginPath();
-      ctx.moveTo(x, y - L * 0.012);
-      ctx.lineTo(x + L * 0.02, y + L * 0.012);
-      ctx.stroke();
-    }
-    whaleBody(L, c, sw, true, f);
-    ctx.fillStyle = shade(c, -0.35);
-    for (let i = 0; i < 14; i++) {
-      const x = L * (-0.35 + ((i * 37) % 70) / 100), y = -L * (0.02 + ((i * 13) % 10) / 100);
-      ctx.beginPath();
-      ctx.ellipse(x, y, L * 0.018, L * 0.01, 0, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-    eye(L * 0.32, -L * 0.01, L * 0.03, f);
-  }
-
-  function drawKoi(L, c, sw, f) {
-    // 沒換色時白底橘紅斑；換了顏色就把斑點換成那個顏色
-    const base = f.color ? '#f6f2ea' : c;
-    const patch = f.color ? c : '#ff5a2a';
-    ctx.fillStyle = fin(f, shade(base, -0.05));
-    ctx.globalAlpha *= 0.85;
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.38, 0);
-    ctx.quadraticCurveTo(-L * 0.6, -L * 0.22 + sw, -L * 0.85, -L * 0.24 + sw * 1.8);
-    ctx.quadraticCurveTo(-L * 0.7, sw, -L * 0.85, L * 0.24 + sw * 1.8);
-    ctx.quadraticCurveTo(-L * 0.6, L * 0.22 + sw, -L * 0.38, 0);
-    ctx.fill();
-    ctx.globalAlpha /= 0.85;
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, L * 0.46, L * 0.18, 0, 0, TAU);
-    ctx.fillStyle = bodyFill(L, base, L * 0.18);
-    ctx.fill();
-    ctx.clip();
-    ctx.fillStyle = patch;
-    const h = f.hue;
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.ellipse(L * (0.3 - i * 0.2 + ((h >> i) % 7) / 100), -L * (0.05 + ((h >> (i + 2)) % 5) / 100), L * 0.1, L * 0.08, (h % 3) * 0.3, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-    ctx.strokeStyle = shade(base, -0.4);
-    ctx.lineWidth = L * 0.01;
-    ctx.beginPath();
-    ctx.moveTo(L * 0.44, L * 0.04);
-    ctx.quadraticCurveTo(L * 0.5, L * 0.12, L * 0.46, L * 0.18 + sw * 0.3);
-    ctx.stroke();
-    eye(L * 0.3, -L * 0.04, L * 0.045, f);
-  }
-
-  function drawJelly(L, c, t, f) {
-    const pulse = Math.sin(t * 3 + f.hue);
-    const R = L * 0.32 * (1 + pulse * 0.07);
-    const rh = R * (0.85 - pulse * 0.08);
-    ctx.save();
-    ctx.shadowColor = c;
-    ctx.shadowBlur = 14 * S;
-    ctx.strokeStyle = fin(f, shade(c, 0.3));
-    ctx.lineWidth = 2 * S;
-    ctx.globalAlpha *= 0.75;
-    for (let i = 0; i < 5; i++) {
-      const x0 = (-0.7 + i * 0.35) * R;
-      ctx.beginPath();
-      ctx.moveTo(x0, 0);
-      for (let k = 1; k <= 6; k++) ctx.lineTo(x0 + Math.sin(t * 3 + i + k * 0.9) * 4 * S * (k / 3), (k / 6) * L * 0.7);
-      ctx.stroke();
-    }
-    const g = ctx.createRadialGradient(0, -rh * 0.4, R * 0.1, 0, -rh * 0.2, R * 1.1);
-    g.addColorStop(0, shade(c, 0.6));
-    g.addColorStop(1, c);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, R, rh, 0, Math.PI, 0);
-    for (let i = 0; i <= 8; i++) ctx.lineTo(R - (i / 8) * 2 * R, (i % 2 ? 0.12 : 0) * R);
-    ctx.fill();
-    ctx.restore();
-    eye(-R * 0.3, -rh * 0.35, L * 0.05, f);
-    eye(R * 0.3, -rh * 0.35, L * 0.05, f);
   }
 
   function badgeIcon(b) {
@@ -2066,7 +1449,7 @@
       const tw = ctx.measureText(f.say).width;
       const bw = tw + 18 * S * bs, bh = 26 * S * bs;
       const bx = clamp(f.x - bw / 2, 4, W - bw - 4);
-      const baseY = f.y - extent(f, TOP) - bh - 10 * S;
+      const baseY = f.y - extent(f, 'up') - bh - 10 * S;
       // 先試上次的位置（避免跳來跳去），再往上疊
       let box = null;
       for (const k of [f.slot, 0, 1, 2, 3]) {
@@ -2094,7 +1477,7 @@
         ctx.lineWidth = 1.5 * S;
         ctx.beginPath();
         ctx.moveTo(tipX, by + bh + 8 * S);
-        ctx.lineTo(f.x, f.y - extent(f, TOP));
+        ctx.lineTo(f.x, f.y - extent(f, 'up'));
         ctx.stroke();
       }
       ctx.fillStyle = opt.ui.btext;
@@ -2115,7 +1498,7 @@
       if (f.tag === 'hide') continue; // 觀眾自己把名牌藏起來
       const name = badgeIcon(f.badges) + f.display;
       const w = ctx.measureText(name).width + 6 * S;
-      const r = { x: f.x - w / 2, y: f.y + extent(f, BOTTOM) + 4 * S, w, h: 16 * S * ns };
+      const r = { x: f.x - w / 2, y: f.y + extent(f, 'down') + 4 * S, w, h: 16 * S * ns };
       const free = !hit(r);
       f.nameA += ((free ? 1 : 0) - f.nameA) * fadeStep;
       if (free) placed.push(r);
@@ -2165,6 +1548,7 @@
     ['avatar', '{頭像} 表情符號', '把頭像放到魚身上'],
     ['wear', '{戴} 皇冠　{花紋} 星星　{配件色} 粉', '配件、花紋與配件顏色'],
     ['face', '{副色} 藍　{大小} 大　{表情} 開心　{名牌} 粉', '第二顏色、大小、表情、名牌'],
+    ['part', '!尾巴 鯊魚　!背鰭 帆鰭　{組裝} 隨機', '換上別種魚的零件'],
     ['hug', '{抱} @名字　{跟} @名字', '找別人互動'],
     ['leave', '{離開}', '游走'],
   ];
@@ -2173,7 +1557,7 @@
     const dl = document.querySelector('#help dl');
     dl.innerHTML = '';
     const rows = HELP_ROWS.slice();
-    if (opt.skins.length) rows.splice(2, 0, ['skin', opt.skins.map((k) => '!' + k.name).join(' '), '本頻道限定魚種']);
+    if (channelFish().length) rows.splice(2, 0, ['skin', channelFish().map((k) => '!' + k.name).join(' '), '本頻道限定魚種']);
     for (const [cmd, words, what] of rows) {
       if (opt.off.includes(cmd)) continue;
       const w = fillCmds(words), d = fillCmds(what);
@@ -2185,7 +1569,7 @@
       dl.append(dt, dd);
     }
     tips = String(opt.ui.x_tips).split('|').map(fillCmds).filter((t) => t && t.trim()).map(boldCmds);
-    if (opt.skins.length) tips.splice(2, 0, boldCmds('本頻道限定魚種：' + opt.skins.map((k) => '!' + k.name).join(' ')));
+    if (channelFish().length) tips.splice(2, 0, boldCmds('本頻道限定魚種：' + channelFish().map((k) => '!' + k.name).join(' ')));
   }
 
   // 顏色與字型：CSS 變數給橫幅、提示、說明卡用
@@ -2336,8 +1720,7 @@
   function applyOptions(search) {
     const n = C.readOptions(search);
     for (const k of Object.keys(n)) if (!['demo', 'edit', 'store', 'skey', 'room', 'key'].includes(k)) opt[k] = n[k];
-    for (const k of Object.keys(SKIN)) if (!SKIN[k].owner) delete SKIN[k];
-    for (const k of opt.skins) SKIN[k.id] = { name: k.name, url: k.url, color: '#ffffff', scale: 1.15, speed: 50, custom: true };
+    loadSkins();
     for (const f of fishes.values()) if (!C.SPECIES[f.species] && !SKIN[f.species]) f.species = C.defaultSpecies(f.login); // 被拿掉的自訂魚種
     objects.splice(0, objects.length, ...opt.objects.map((o) => ({ ...o })));
     selected = -1;

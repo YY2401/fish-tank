@@ -339,4 +339,52 @@ if (!H.chromePath()) {
     assert.equal(await tank.evaluate(() => FishTank.opt.themeId), 'candy');
     assert.deepEqual(tank.errors, []);
   });
+
+  test('組裝魚種：挑零件、調整、拖曳、存檔寫進網址；預覽看得到；可以修改、複製、移除', async (t) => {
+    const page = await open(t);
+    const tap = (sel) => page.$eval(sel, (e) => e.click());
+    const saved = async () => (await obsUrl(page)).getAll('fish');
+    await tap('#fishAdd');
+    await tap('#bSave');
+    assert.match(await page.$eval('#bMsg', (e) => e.textContent), /名字/);
+    await page.type('#bName', '鯊魚');
+    await tap('#bSave');
+    assert.match(await page.$eval('#bMsg', (e) => e.textContent), /重複/);
+    await typeInto(page, '#bName', '火龍');
+    await tap('[data-slot=tail]');
+    await tap('[data-part=betta]');
+    await page.$eval('#bS', (e) => { e.value = 1.5; e.dispatchEvent(new Event('input')); });
+    const box = await (await page.$('#bStage')).boundingBox();
+    await page.mouse.move(box.x + 100, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + 100, { steps: 3 });
+    await page.mouse.up();
+    assert.ok(+(await page.$eval('#bX', (e) => e.value)) < -0.1, '往左拖');
+    await tap('[data-slot=mark]');
+    for (const id of ['spots', 'fade', 'scales', 'stars']) await tap(`[data-part=${id}]`);
+    assert.match(await page.$eval('#bMsg', (e) => e.textContent), /最多選 3 個/);
+    await tap('[data-part=fade]'); // 再按一次拿掉
+    await tap('#bSave');
+    assert.equal(await page.$eval('#builder', (e) => e.open), false);
+    assert.match((await saved())[0], /^火龍\|ff8a2a\|1\|55\|body\.goldfish,top\.goldfish,side\.goldfish,eye\.round,tail\.betta~1\.5~-0\.\d+,mark\.spots,mark\.scales$/);
+    const frame = page.frames().find((f) => f.url().includes('tank.html'));
+    await frame.waitForFunction(() => window.FishTank && [...FishTank.fishes.values()].some((f) => f.species === 'b:火龍'), { polling: 100 });
+
+    await tap('#fishes .skin button:nth-child(1)'); // 修改
+    assert.equal(await page.$eval('#bName', (e) => e.value), '火龍');
+    await tap('[data-slot=eye]');
+    await tap('[data-part=big]');
+    await tap('#bCancel');
+    assert.equal(await page.$eval('#bAsk', (e) => e.hidden), false, '還沒存要先問');
+    await tap('#bStay');
+    await tap('#bSave');
+    assert.match((await saved())[0], /eye\.big/);
+    await tap('#fishes .skin button:nth-child(2)'); // 複製
+    assert.deepEqual((await saved()).map((x) => x.split('|')[0]), ['火龍', '火龍2']);
+    await tap('#fishes .skin button:nth-child(3)'); // 移除
+    assert.deepEqual((await saved()).map((x) => x.split('|')[0]), ['火龍2']);
+    await page.reload({ waitUntil: 'load' });
+    assert.equal(await page.$$eval('#fishes .skin', (r) => r.length), 1, '重新整理後還在');
+    assert.deepEqual(page.errors, []);
+  });
 }

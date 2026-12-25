@@ -127,6 +127,34 @@
   .ytbox a { color: inherit; text-decoration: underline; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
   .dot.on { background: var(--ok); }
+  /* 組裝魚種視窗 */
+  .skin canvas { width: 64px; height: 44px; }
+  .skin.made { grid-template-columns: 64px 1fr auto; }
+  #builder { width: min(1040px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); overflow: auto; }
+  #builder { scroll-padding: 180px 0 80px; }
+  #builder::backdrop { background: #000a; }
+  #builder [hidden] { display: none; }
+  .b-head, .b-foot, .b-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .b-head { justify-content: space-between; margin-bottom: 12px; }
+  .b-head h2 { margin: 0; font-size: 18px; }
+  .b-tools select { width: auto; }
+  .b-foot { justify-content: flex-end; position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px; background: var(--card); border-top: 1px solid var(--line); }
+  .b-main { display: grid; grid-template-columns: 380px 1fr; gap: 16px; align-items: start; }
+  .b-left { display: grid; gap: 8px; }
+  .b-left label { margin: 0; }
+  .b-left .obj-row > span { min-width: 4.5em; font-weight: 700; margin: 0; }
+  #builder .obj-row b { min-width: 3.4em; text-align: right; font-size: 13px; }
+  #bStage { width: 100%; height: 260px; border-radius: 10px; background: linear-gradient(#2a90c4, #0f5582 60%, #07304f); touch-action: none; cursor: grab; }
+  .b-right { display: grid; gap: 10px; min-width: 0; }
+  .b-slots { display: flex; flex-wrap: wrap; gap: 6px; }
+  .b-slots button { padding: 6px 12px; background: #1d5277; color: var(--text); }
+  .b-slots button[aria-pressed=true] { background: var(--accent); color: #1b1200; }
+  .b-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+  .b-grid button { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; min-height: 96px; padding: 4px; background: #124a72; color: var(--text); border: 2px solid transparent; font-size: 13px; font-weight: 500; }
+  .b-grid button[aria-pressed=true] { border-color: var(--accent); background: #1a5d8c; }
+  .b-grid canvas { width: 92px; height: 62px; }
+  .b-grid i { font: 700 22px/62px system-ui; color: var(--muted); }
+  @media (max-width: 760px) { .b-main { grid-template-columns: minmax(0, 1fr); } .b-left, .b-right { display: contents; } #bStage { height: 170px; position: sticky; top: -16px; z-index: 5; } .b-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -215,8 +243,13 @@
 
     <section id="secSkins">
       <details class="sec">
-      <summary><h2>3. 自訂魚種與觀眾外觀</h2><span class="changed"></span><em>上傳本頻道限定魚種、觀眾頭像與打扮</em></summary>
-      <div class="lbl">本頻道限定魚種</div>
+      <summary><h2>3. 自訂魚種與觀眾外觀</h2><span class="changed"></span><em>組裝或上傳本頻道限定魚種、觀眾頭像與打扮</em></summary>
+      <div class="lbl">組裝魚種</div>
+      <em>身體、尾巴、鰭、眼睛、特徵、花紋、配件都能換，還能調顏色、大小、位置。取個名字存起來，觀眾打 <b>!名字</b> 就會變成牠。</em>
+      <div class="skins" id="fishes"></div>
+      <button type="button" id="fishAdd">組一隻新魚</button>
+      <em style="margin:6px 0 14px">觀眾也能自己換零件：<b>!尾巴 鯊魚</b>、<b>!背鰭 帆鰭</b>、<b>!組裝 隨機</b>，<b>!組裝 關</b> 換回來。</em>
+      <div class="lbl">上傳圖片當魚種</div>
       <em>取個名字、按「上傳」選一張圖，觀眾打 <b>!名字</b> 就會變成這張圖游來游去。建議用<b>透明背景、魚頭朝右</b>的 PNG。</em>
       <div class="skins" id="skins"></div>
       <div class="skin-add">
@@ -309,6 +342,7 @@
       <div class="url"><input type="text" id="url" readonly><button id="copy">複製</button></div>
       <div class="msg" id="urlMsg"></div>
       <p style="color:var(--muted);margin:8px 0 0;font-size:13px">到 OBS 的「來源」按加號，選「瀏覽器」，貼上網址，寬 1920、高 1080。透明模式不用另外設定背景。</p>
+      <p class="msg" id="appNote" hidden><b>直播前先打開這個程式，再開 OBS；直播中不要關掉。</b>OBS 裡如果沒看到水族箱，在來源上按右鍵，選「重新整理」。</p>
       <label class="check live"><input type="checkbox" id="live" checked><div><span>開台中改設定，直播畫面馬上跟著變</span><em>第一次要先複製網址貼到 OBS。之後只要開著這個網頁，改什麼直播畫面就會自動更新，不用再複製網址。</em></div></label>
       <div class="msg"><span class="dot" id="liveDot"></span><span id="liveText">連線中…</span></div>
     </section>
@@ -348,6 +382,7 @@
         <tr><td>!頭像 表情符號 / !頭像 大頭貼</td><td>把 Twitch 表情符號或自己的大頭貼貼在魚身上（!頭像 關 拿掉）</td></tr>
         <tr><td>!戴 帽子 / !花紋 條紋</td><td>配件：帽子 皇冠 眼鏡 蝴蝶結 海盜帽 花 耳機 光環；花紋：條紋 斑點 星星 愛心（關 拿掉）</td></tr>
         <tr><td>!副色 紅 / !配件色 粉</td><td>鰭、尾巴、花紋的第二顏色 / 配件的顏色（關 換回原色）</td></tr>
+        <tr><td>!組裝 隨機</td><td>換零件：!身體 !尾巴 !背鰭 !胸鰭 !眼型 !特徵 加零件或魚種名稱，例如 !尾巴 鯊魚；只打 !尾巴 會列出有哪些；!組裝 關 換回來</td></tr>
         <tr><td>!大小 小／中／大 / !名牌 粉</td><td>選魚的大小 / 名牌顏色，!名牌 隱藏 把名字藏起來</td></tr>
         <tr><td>!表情 開心</td><td>開心 生氣 愛心眼 想睡 驚訝 星星眼 眨眼 暈（關 換回來）</td></tr>
         <tr><td>!我的魚 圖片網址</td><td>提交自己的魚，實況主或管理員核准後才會出現</td></tr>
@@ -361,17 +396,48 @@
     </section>
   </div>
 </main>
+<dialog id="builder" aria-labelledby="bTitle">
+  <div class="b-head"><h2 id="bTitle">組一隻新魚</h2><div class="b-tools"><select id="bFrom" aria-label="從現有魚種開始改"><option value="">從現有魚種開始…</option></select><button type="button" class="ghost" id="bRandom">隨機組一隻</button></div></div>
+  <div class="b-main">
+    <div class="b-left">
+      <canvas id="bStage"></canvas>
+      <em>選了尾巴、鰭之類的零件後，可以直接在圖上拖曳移動位置</em>
+      <label><span>名字</span><input type="text" id="bName" maxlength="12" placeholder="例如 火龍魚（觀眾打 !火龍魚 就會變身）"></label>
+      <div class="obj-row"><span>底色</span><div id="bColor"></div></div>
+      <label class="obj-row"><span>整隻大小</span><input type="range" id="bScale" min="0.5" max="2.5" step="0.05"><b id="bScaleV"></b></label>
+      <label class="obj-row"><span>游泳速度</span><input type="range" id="bSpeed" min="20" max="100" step="5"><b id="bSpeedV"></b></label>
+    </div>
+    <div class="b-right">
+      <div class="b-slots" id="bSlots" role="group" aria-label="部位"></div>
+      <div class="b-grid" id="bGrid"></div>
+      <div class="obj-panel" id="bTune">
+        <div class="b-slots" id="bPick"></div>
+        <div class="obj-row" id="bPartColorRow"><span>顏色</span><div id="bPartColor"></div></div>
+          <label class="obj-row" id="bSRow"><span id="bSName">大小</span><input type="range" id="bS" min="0.3" max="3" step="0.05"><b id="bSV"></b></label>
+          <label class="obj-row" id="bXRow"><span id="bXName">左右</span><input type="range" id="bX" min="-1" max="1" step="0.01"><b id="bXV"></b></label>
+          <label class="obj-row" id="bYRow"><span id="bYName">上下</span><input type="range" id="bY" min="-1" max="1" step="0.01"><b id="bYV"></b></label>
+          <label class="obj-row" id="bRRow"><span id="bRName">角度</span><input type="range" id="bR" min="-180" max="180" step="5"><b id="bRV"></b></label>
+        <div class="obj-btns"><button type="button" class="ghost" id="bReset">還原這個零件</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="msg" id="bMsg" role="status"></div>
+  <div class="b-foot" id="bFoot"><button type="button" class="ghost" id="bCancel">取消</button><button type="button" id="bSave">存成魚種</button></div>
+  <div class="b-foot" id="bAsk" hidden><b>還沒存，要放棄這隻魚嗎？</b><button type="button" class="ghost" id="bDrop">放棄</button><button type="button" id="bStay">繼續組</button></div>
+</dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <script src="fish-core.js"></script>
 <script src="chat.js"></script>
 <script src="youtube.js"></script>
 <script src="objects.js"></script>
+<script src="fish-parts.js"></script>
+<script src="builder.js"></script>
 <script>
   const C = FishCore;
   const $ = (id) => document.getElementById(id);
   const fields = ['channel', 'yt', 'ytkey', 'ytsec', 'supers', 'auto', 'say', 'tip', 'bg', 'top', 'bottom', 'left', 'right', 'scale', 'max', 'idle', 'event', 'subs', 'bits', 'store', 'pfp', 'submit', 'customColor', 'weed', 'bgimg'];
   const SAVE = 'fishtank.setup.v1';
-  let state = { rewards: {}, seen: {}, decos: C.DEFAULTS.deco.split(','), skey: '', skins: [], theme: 'ocean', hide: [], colors: null, objs: null, oimgs: [], ui: {}, words: {}, off: [], room: '', key: '', live: true };
+  let state = { rewards: {}, seen: {}, decos: C.DEFAULTS.deco.split(','), skey: '', skins: [], fishes: [], theme: 'ocean', hide: [], colors: null, objs: null, oimgs: [], ui: {}, words: {}, off: [], room: '', key: '', live: true };
 
   // ───────── 色碼表元件：色塊（點開色票）＋色碼欄位 ─────────
   const hslHex = (h, s, l) => {
@@ -618,7 +684,7 @@
       secEvent: changedCount('event') + (+$('event').value !== 15),
       secText: changedCount('style') + changedCount('text'),
       secTune: changedCount('tune') + state.off.length + Object.keys(state.words).length,
-      secSkins: state.skins.length + !$('pfp').checked + !$('submit').checked,
+      secSkins: state.skins.length + state.fishes.length + !$('pfp').checked + !$('submit').checked,
       secRare: !$('subs').checked + !$('supers').checked + (+$('bits').value !== 100) + Object.keys(state.rewards).length,
     };
     for (const [id, k] of Object.entries(n)) $(id).querySelector('.changed').textContent = k ? `已改 ${k} 項` : '';
@@ -670,6 +736,7 @@
     if (+$('weed').value !== 1) p.set('weed', $('weed').value);
     if (/^https:\/\//.test($('bgimg').value.trim())) p.set('bgimg', $('bgimg').value.trim());
     for (const k of state.skins) p.append('skin', `${k.name}|${k.url}`);
+    for (const k of state.fishes) p.append('fish', C.stringifyFish(k));
     for (const x of C.SETTINGS) { const w = C.writeSetting(x, uiValue(x)); if (w !== null) p.set(x.k, w); }
     for (const [cmd, w] of Object.entries(state.words)) p.set('c_' + cmd, w.join(','));
     if (state.off.length) p.set('off', state.off.join(','));
@@ -694,6 +761,7 @@
     $('ytBad').hidden = !$('yt').value.trim() || !!C.parseYouTube($('yt').value);
     renderRewards();
     renderSkins();
+    renderFishes();
     renderObjPanel();
     $('colorRow').hidden = !$('customColor').checked;
     for (const b of $('themes').children) b.classList.toggle('on', b.dataset.theme === state.theme);
@@ -855,6 +923,7 @@
 
   // ───────── YouTube：測試金鑰與頻道 ─────────
   $('ytSite').textContent = location.origin + '/*';
+  $('appNote').hidden = location.port !== '47810'; // Windows 應用程式（desktop/server.js 的 PORT）
   for (const k of ['yt', 'ytkey']) $(k).addEventListener('input', () => { $('ytMsg').textContent = ''; });
   $('ytTest').addEventListener('click', async () => {
     const show = (text, cls) => { $('ytMsg').className = 'msg ' + cls; $('ytMsg').textContent = text; };
@@ -909,6 +978,54 @@
     }
   }
 
+  // ───────── 組裝魚種（視窗在 builder.js） ─────────
+  const builder = FishBuilder.setup({
+    field: colorField,
+    check(name, editing) {
+      if (!name) return '先取個名字';
+      if (/[\s|]/.test(name)) return '名字不能有空白或「|」';
+      if (C.findSpecies(name) || C.parseCommand('!' + name)) return `「${name}」跟內建的魚種或指令重複了，換一個名字`;
+      if ([...state.skins, ...state.fishes].some((k) => k !== editing && k.name === name)) return `已經有「${name}」了`;
+      return '';
+    },
+    save(fish, editing) {
+      const i = state.fishes.indexOf(editing);
+      if (i >= 0) state.fishes[i] = fish; else state.fishes.push(fish);
+      refresh();
+      setTimeout(() => showInPreview(fish.name), 600); // 等預覽換好設定
+    },
+  });
+  function showInPreview(name) {
+    const w = $('preview').contentWindow;
+    if (w && w.FishTank) w.FishTank.handleChat({ login: 'show_' + C.hashStr(name + Date.now()), display: name, text: '!' + name, badges: {}, tags: {} });
+  }
+  function renderFishes() {
+    const box = $('fishes');
+    box.innerHTML = '';
+    for (const k of state.fishes) {
+      const row = document.createElement('div');
+      row.className = 'skin made';
+      row.innerHTML = '<canvas data-w="64" data-h="44"></canvas><div><b></b></div><div class="obj-btns"><button type="button" class="ghost">修改</button><button type="button" class="ghost">複製</button><button type="button" class="ghost">移除</button></div>';
+      row.querySelector('b').textContent = '!' + k.name;
+      const [edit, copy, del] = row.querySelectorAll('button');
+      edit.addEventListener('click', () => builder.open(k));
+      copy.addEventListener('click', () => {
+        let n = 2;
+        const base = k.name.slice(0, 10);
+        while ([...state.skins, ...state.fishes].some((x) => x.name === base + n)) n++;
+        state.fishes.push({ ...k, name: base + n, parts: k.parts.map((q) => ({ ...q })) });
+        refresh();
+      });
+      copy.disabled = state.fishes.length >= C.MAX_FISHES;
+      del.addEventListener('click', () => { state.fishes.splice(state.fishes.indexOf(k), 1); refresh(); });
+      box.append(row);
+      FishBuilder.paint(row.querySelector('canvas'), k);
+    }
+    $('fishAdd').disabled = state.fishes.length >= C.MAX_FISHES;
+    $('fishAdd').textContent = state.fishes.length >= C.MAX_FISHES ? `最多 ${C.MAX_FISHES} 隻，先移除一隻` : '組一隻新魚';
+  }
+  $('fishAdd').addEventListener('click', () => builder.open());
+
   // ───────── 自訂魚種 ─────────
   function renderSkins() {
     const box = $('skins');
@@ -931,7 +1048,7 @@
     if (!name) return skinMsg('先取個名字', 'bad');
     if (/[\s|]/.test(name)) return skinMsg('名字不能有空白或「|」', 'bad');
     if (C.findSpecies(name) || C.parseCommand('!' + name)) return skinMsg(`「${name}」跟內建的魚種或指令重複了，換一個名字`, 'bad');
-    if (state.skins.some((k) => k.name === name)) return skinMsg(`已經有「${name}」了`, 'bad');
+    if ([...state.skins, ...state.fishes].some((k) => k.name === name)) return skinMsg(`已經有「${name}」了`, 'bad');
     if (!C.IMAGE_URL.test(url)) return skinMsg('圖片網址要是 https:// 開頭', 'bad');
     state.skins.push({ name, url });
     $('skinName').value = '';
