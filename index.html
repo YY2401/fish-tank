@@ -121,6 +121,10 @@
   .msg { font-size: 13px; margin-top: 6px; }
   .msg.ok { color: var(--ok); }
   .msg.bad { color: var(--bad); }
+  .ytbox { border-left: 3px solid #1d5277; padding-left: 12px; margin: 10px 0 14px; }
+  .ytbox summary { cursor: pointer; font-size: 14px; margin: 8px 0; }
+  .ytbox ol { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.7; }
+  .ytbox a { color: inherit; text-decoration: underline; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
   .dot.on { background: var(--ok); }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
@@ -128,7 +132,7 @@
 </head>
 <body>
 <main>
-  <h1>直播水族箱 <small>觀眾在聊天室打指令，就會變成魚在你的直播畫面裡游泳</small></h1>
+  <h1>直播水族箱 <small>Twitch、YouTube 觀眾在聊天室打指令，就會變成魚在你的直播畫面裡游泳</small></h1>
   <div class="quick">
     <b>第一次用，三步驟就好：</b>
     <button type="button" class="step" data-go="channel">1. 填頻道名稱</button>
@@ -140,8 +144,29 @@
   <div class="left">
     <section id="secBasic">
       <details class="sec" open>
-      <summary><h2>1. 基本設定</h2><span class="changed"></span><em>填頻道名稱、選背景與水族箱的位置</em></summary>
-      <label><span>Twitch 頻道名稱</span><input type="text" id="channel" placeholder="例如 yy2401"><em>網址 twitch.tv/ 後面那段，不用登入</em></label>
+      <summary><h2>1. 基本設定</h2><span class="changed"></span><em>填 Twitch 或 YouTube 頻道、選背景與水族箱的位置</em></summary>
+      <label><span>Twitch 頻道名稱</span><input type="text" id="channel" placeholder="例如 yy2401"><em>網址 twitch.tv/ 後面那段，不用登入。只用 YouTube 直播可以不填</em></label>
+      <label><span>YouTube 頻道</span><input type="text" id="yt" placeholder="例如 @yy2401" autocomplete="off"><em>貼頻道網址或 @帳號，每次開播會自動連上；不公開的直播請改貼那一場的網址。跟 Twitch 可以同時開</em></label>
+      <div class="msg bad" id="ytBad" hidden>看不懂這個網址。請貼 youtube.com/@帳號 這種頻道網址，或直播影片的網址</div>
+      <div class="ytbox" id="ytBox" hidden>
+        <label><span>YouTube 金鑰</span><input type="text" id="ytkey" placeholder="AIza 開頭的一串字" autocomplete="off" spellcheck="false"><em>YouTube 規定要有金鑰才能讀聊天室，免費、只要申請一次</em></label>
+        <details>
+          <summary>怎麼申請金鑰？（約 5 分鐘）</summary>
+          <ol>
+            <li>打開 <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud 的 YouTube Data API v3</a>，登入 Google 帳號；第一次用要先建立一個專案，名字隨便取。</li>
+            <li>按「啟用」。</li>
+            <li>打開 <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">憑證頁</a>，按「建立憑證」→「API 金鑰」。</li>
+            <li>在金鑰的限制裡，「網站」加上 <b id="ytSite"></b>，「API」只選 YouTube Data API v3。這樣別人拿到金鑰也不能用在別的地方。</li>
+            <li>複製金鑰貼到上面，按「測試連線」。</li>
+          </ol>
+        </details>
+        <label><span>多久讀一次聊天室</span>
+          <select id="ytsec"><option value="5">每 5 秒（一天約 2.5 小時）</option><option value="10" selected>每 10 秒（一天約 5.5 小時）</option><option value="15">每 15 秒（一天約 8 小時）</option><option value="30">每 30 秒（一天約 16 小時）</option></select>
+          <em>YouTube 每天給的免費額度有限，讀得越勤，魚反應越快，但一天能用的時間越短。同一把金鑰同時開兩個水族箱，時間會減半</em></label>
+        <button type="button" class="ghost" id="ytTest">測試連線</button>
+        <div class="msg" id="ytMsg"></div>
+        <em>填好或換過金鑰、頻道後，要重新複製網址貼到 OBS。網址裡有你的金鑰，不要貼給別人。</em>
+      </div>
       <label class="check"><input type="checkbox" id="auto" checked><div><span>講話就自動變成魚</span><em>關掉的話要打 !魚 才會加入</em></div></label>
       <label class="check"><input type="checkbox" id="say" checked><div><span>魚頭上顯示聊天內容</span></div></label>
       <label class="check"><input type="checkbox" id="tip" checked><div><span>左下角輪播指令提示</span></div></label>
@@ -203,8 +228,8 @@
       <div class="msg" id="skinMsg"></div>
       <em>上傳的圖會自動縮小、直接放進 OBS 網址，不用任何帳號。網址有長度上限，大約可以放 3～4 張。</em>
       <div class="lbl" id="avatarLbl" style="margin-top:14px">觀眾頭像</div>
-      <em>觀眾打 <b>!頭像</b> 加一個表情符號，那個表情就會貼在他的魚身上（表情都經過 Twitch 審核）。打 <b>!頭像 關</b> 拿掉。</em>
-      <label class="check" style="margin-top:8px"><input type="checkbox" id="pfp" checked><div><span>也可以用 !頭像 大頭貼 放 Twitch 大頭貼</span><em>大頭貼網址透過 decapi.me（免登入的公開服務）查詢</em></div></label>
+      <em>觀眾打 <b>!頭像</b> 加一個表情符號，那個表情就會貼在他的魚身上（只有 Twitch，表情都經過 Twitch 審核）。打 <b>!頭像 關</b> 拿掉。</em>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="pfp" checked><div><span>也可以用 !頭像 大頭貼 放自己的大頭貼</span><em>Twitch 大頭貼透過 decapi.me（免登入的公開服務）查詢；YouTube 觀眾用自己的 YouTube 大頭貼</em></div></label>
       <div class="lbl" id="wearLbl" style="margin-top:14px">觀眾自己打扮</div>
       <em>觀眾可以隨時用 <b>!戴 帽子／皇冠／眼鏡／蝴蝶結／海盜帽／花／耳機／光環</b> 和 <b>!花紋 條紋／斑點／星星／愛心</b>，跟魚種、顏色、頭像自由搭配，不用設定。</em>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="submit" checked><div><span>觀眾可以提交自己的魚圖片</span><em>觀眾打 <b>!我的魚 圖片網址</b>，<b>要等實況主或管理員打 !tank ok @名字</b> 才會出現在畫面上（!tank no @名字 退回）。核准前請先點開網址看過圖片。</em></div></label>
@@ -216,7 +241,8 @@
       <details class="sec">
       <summary><h2>4. 稀有魚種與忠誠點</h2><span class="changed"></span><em>訂閱、小奇點、忠誠點品項解鎖鯨魚等稀有魚種</em></summary>
       <em style="margin-bottom:10px">一般觀眾打 !鯨魚 會被擋下來，要用下面的方式解鎖。解鎖會直接變身並出現全場橫幅。被揪團進來的實況主直接送一隻鯨魚。</em>
-      <label class="check"><input type="checkbox" id="subs" checked><div><span>訂閱、續訂、被送訂閱就解鎖</span></div></label>
+      <label class="check"><input type="checkbox" id="subs" checked><div><span>訂閱、續訂、被送訂閱就解鎖</span><em>YouTube 加入會員、會員續訂、收到會員禮物也算</em></div></label>
+      <label class="check"><input type="checkbox" id="supers" checked><div><span>YouTube 超級留言、超級貼圖就解鎖</span><em>留言裡寫魚種名稱就解鎖那一隻</em></div></label>
       <label><span>一次贊助幾個小奇點以上解鎖</span><input type="number" id="bits" min="0" value="100"><em>填 0 關掉。訊息裡寫魚種名稱（例如 Cheer100 鯨魚）就解鎖那一隻</em></label>
       <div class="lbl">忠誠點品項</div>
       <em>不用登入的限制：品項要勾「<b>需要觀眾輸入文字</b>」，水族箱才看得到兌換。<br>設好頻道後，自己或請觀眾<b>兌換一次</b>，品項就會出現在下面，選它要做什麼。</em>
@@ -319,7 +345,7 @@
         <tr><td>!顏色 紅</td><td>紅 橙 黃 綠 藍 青 紫 粉 白 黑 灰 金 彩虹，或 #66ccff</td></tr>
         <tr><td>!跳 !衝 !轉 !睡 !泡泡</td><td>跳出水面、衝刺、轉圈、沉到底睡覺、吐泡泡（河豚會膨脹）</td></tr>
         <tr><td>!餵 / !餵 @名字 / !餵 大家</td><td>撒飼料給自己 / 請別人吃 / 全場一起吃，吃到會變大（最大 2 倍）</td></tr>
-        <tr><td>!頭像 表情符號 / !頭像 大頭貼</td><td>把表情符號或 Twitch 大頭貼貼在魚身上（!頭像 關 拿掉）</td></tr>
+        <tr><td>!頭像 表情符號 / !頭像 大頭貼</td><td>把 Twitch 表情符號或自己的大頭貼貼在魚身上（!頭像 關 拿掉）</td></tr>
         <tr><td>!戴 帽子 / !花紋 條紋</td><td>配件：帽子 皇冠 眼鏡 蝴蝶結 海盜帽 花 耳機 光環；花紋：條紋 斑點 星星 愛心（關 拿掉）</td></tr>
         <tr><td>!副色 紅 / !配件色 粉</td><td>鰭、尾巴、花紋的第二顏色 / 配件的顏色（關 換回原色）</td></tr>
         <tr><td>!大小 小／中／大 / !名牌 粉</td><td>選魚的大小 / 名牌顏色，!名牌 隱藏 把名字藏起來</td></tr>
@@ -338,11 +364,12 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
 <script src="fish-core.js"></script>
 <script src="chat.js"></script>
+<script src="youtube.js"></script>
 <script src="objects.js"></script>
 <script>
   const C = FishCore;
   const $ = (id) => document.getElementById(id);
-  const fields = ['channel', 'auto', 'say', 'tip', 'bg', 'top', 'bottom', 'left', 'right', 'scale', 'max', 'idle', 'event', 'subs', 'bits', 'store', 'pfp', 'submit', 'customColor', 'weed', 'bgimg'];
+  const fields = ['channel', 'yt', 'ytkey', 'ytsec', 'supers', 'auto', 'say', 'tip', 'bg', 'top', 'bottom', 'left', 'right', 'scale', 'max', 'idle', 'event', 'subs', 'bits', 'store', 'pfp', 'submit', 'customColor', 'weed', 'bgimg'];
   const SAVE = 'fishtank.setup.v1';
   let state = { rewards: {}, seen: {}, decos: C.DEFAULTS.deco.split(','), skey: '', skins: [], theme: 'ocean', hide: [], colors: null, objs: null, oimgs: [], ui: {}, words: {}, off: [], room: '', key: '', live: true };
 
@@ -592,7 +619,7 @@
       secText: changedCount('style') + changedCount('text'),
       secTune: changedCount('tune') + state.off.length + Object.keys(state.words).length,
       secSkins: state.skins.length + !$('pfp').checked + !$('submit').checked,
-      secRare: !$('subs').checked + (+$('bits').value !== 100) + Object.keys(state.rewards).length,
+      secRare: !$('subs').checked + !$('supers').checked + (+$('bits').value !== 100) + Object.keys(state.rewards).length,
     };
     for (const [id, k] of Object.entries(n)) $(id).querySelector('.changed').textContent = k ? `已改 ${k} 項` : '';
   }
@@ -609,6 +636,13 @@
   function params(demo) {
     const p = new URLSearchParams();
     if (channel()) p.set('channel', channel());
+    const yt = C.parseYouTube($('yt').value);
+    if (yt && !demo) { // 預覽不連 YouTube：會用掉每天的額度
+      p.set('yt', yt);
+      if ($('ytkey').value.trim()) p.set('ytkey', $('ytkey').value.trim());
+      if ($('ytsec').value !== '10') p.set('ytsec', $('ytsec').value);
+    }
+    if (!$('supers').checked) p.set('supers', '0');
     if (!$('auto').checked) p.set('auto', '0');
     if (!$('say').checked) p.set('say', '0');
     if (!$('tip').checked) p.set('tip', '0');
@@ -656,6 +690,8 @@
     const s = { state };
     for (const k of fields) s[k] = $(k).type === 'checkbox' ? $(k).checked : $(k).value;
     try { localStorage.setItem(SAVE, JSON.stringify(s)); } catch { /* 無痕模式 */ }
+    $('ytBox').hidden = !$('yt').value.trim();
+    $('ytBad').hidden = !$('yt').value.trim() || !!C.parseYouTube($('yt').value);
     renderRewards();
     renderSkins();
     renderObjPanel();
@@ -817,6 +853,22 @@
     refresh(true);
   });
 
+  // ───────── YouTube：測試金鑰與頻道 ─────────
+  $('ytSite').textContent = location.origin + '/*';
+  for (const k of ['yt', 'ytkey']) $(k).addEventListener('input', () => { $('ytMsg').textContent = ''; });
+  $('ytTest').addEventListener('click', async () => {
+    const show = (text, cls) => { $('ytMsg').className = 'msg ' + cls; $('ytMsg').textContent = text; };
+    const yt = C.parseYouTube($('yt').value), key = $('ytkey').value.trim();
+    if (!yt) return show('請先填 YouTube 頻道', 'bad');
+    if (!key) return show('請先貼上金鑰', 'bad');
+    $('ytTest').disabled = true;
+    show('測試中…', '');
+    const r = await checkYouTube(yt, key);
+    $('ytTest').disabled = false;
+    if (yt !== C.parseYouTube($('yt').value) || key !== $('ytkey').value.trim()) return; // 測試時又改了
+    show(r.text, r.ok ? 'ok' : 'bad');
+  });
+
   // ───────── 忠誠點品項偵測（聽聊天室裡帶 custom-reward-id 的訊息） ─────────
   let chat = null, chatFor = '';
   function listen() {
@@ -825,7 +877,7 @@
     chat && chat.stop();
     chat = null;
     chatFor = ch;
-    if (!ch) { $('listenDot').className = 'dot'; $('listenText').textContent = '填頻道名稱後開始偵測'; return; }
+    if (!ch) { $('listenDot').className = 'dot'; $('listenText').textContent = '填 Twitch 頻道名稱後開始偵測'; return; }
     chat = connectChat(ch, (m) => {
       const id = m.tags && m.tags['custom-reward-id'];
       if (!id) return;
